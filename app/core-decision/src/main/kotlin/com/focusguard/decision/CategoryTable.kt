@@ -19,6 +19,15 @@ class CategoryTable(private val packages: Map<String, String>, private val domai
             .takeWhile { '.' in it }
             .firstNotNullOfOrNull { domains[it] }
 
+    /**
+     * Esta tabla más lo que [extra] añade. Lo que ya está aquí manda: [extra] no cambia la categoría de un paquete ni la de un dominio (ni la
+     * de sus subdominios).
+     */
+    operator fun plus(extra: CategoryTable) = CategoryTable(
+        extra.packages + packages,
+        extra.domains.filterKeys { ofUrl(it) == null } + domains,
+    )
+
     companion object {
         val EMPTY = CategoryTable(emptyMap(), emptyMap())
     }

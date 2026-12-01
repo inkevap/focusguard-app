@@ -57,6 +57,13 @@ class TemplateCatalogTest {
             .forEach { id -> assertTrue(templates.any { it.id == id }, "falta $id") }
     }
 
+    /** `data/seed/` entero entra en el APK: ahí no puede haber nada personal. */
+    @Test fun enLosAssetsDelRepositorioNoHayArchivosPersonales() {
+        val seed = File("../data/seed").list().orEmpty()
+        assertTrue(seed.isNotEmpty())
+        assertTrue(seed.none { "personal" in it }, seed.joinToString())
+    }
+
     /** Las plantillas personales nunca van a git: si alguien quita la regla del `.gitignore`, esto falla. */
     @Test fun lasPlantillasPersonalesEstanIgnoradasPorGit() {
         val ignore = File("../.gitignore").readLines().map { it.trim() }

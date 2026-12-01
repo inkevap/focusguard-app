@@ -24,7 +24,7 @@ class SleepViewModel(
     private val clock: TrustedClock,
     /** Los paquetes del reloj y la alarma instalados; consulta al sistema. */
     private val clockApps: () -> Set<String>,
-    private val zone: ZoneId = ZoneId.systemDefault(),
+    private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) : ViewModel() {
 
     /** Hasta cuándo dura el bloqueo en curso (o un bloqueo de pánico, que se comporta igual); null si no hay. */
@@ -35,10 +35,10 @@ class SleepViewModel(
     /** Los paquetes del reloj y la alarma, que siempre quedan permitidos. */
     val alarmApps: Set<String> get() = clockApps()
 
-    fun minutesUntil(wakeMinute: Int, now: Instant = clock.now()) = SleepPlan.minutesUntil(now, wakeMinute, zone)
+    fun minutesUntil(wakeMinute: Int, now: Instant = clock.now()) = SleepPlan.minutesUntil(now, wakeMinute, zone())
 
     fun start(wakeMinute: Int, extraApps: Set<String>) {
-        val until = SleepPlan.wakeAt(clock.now(), wakeMinute, zone)
+        val until = SleepPlan.wakeAt(clock.now(), wakeMinute, zone())
         viewModelScope.launch { repository.save(Profile.panic(until, TITLE, clockApps() + extraApps)) }
     }
 

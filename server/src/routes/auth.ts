@@ -55,7 +55,10 @@ export function authRoutes(app: FastifyInstance, deps: Deps) {
   app.post("/auth/login", async (req) => {
     const body = parse(loginBody, req.body);
     limit(deps, `login-ip:${req.ip}`, 30, HOUR);
-    limit(deps, `login:${body.email}`, 10, HOUR);
+    // El cupo estricto es por correo e IP: si fuera solo por correo, cualquiera dejaría fuera al dueño de la cuenta. El techo por correo
+    // frena los intentos repartidos entre muchas IP; va el último para que lo ya frenado no lo gaste.
+    limit(deps, `login-pair:${req.ip}|${body.email}`, 10, HOUR);
+    limit(deps, `login-email:${body.email}`, 100, HOUR);
     const [user] = await db.query<{ id: string; password_hash: string }>("SELECT id, password_hash FROM users WHERE email = $1", [body.email]);
     if (!(await verifyPassword(user?.password_hash ?? null, body.password)) || !user) throw new HttpError(401, "Correo o contraseña incorrectos");
     return issueSession(user.id);
@@ -89,7 +92,10 @@ export function authRoutes(app: FastifyInstance, deps: Deps) {
   app.post("/auth/password/reset", async (req, reply) => {
     const body = parse(resetBody, req.body);
     limit(deps, `reset-ip:${req.ip}`, 10, HOUR);
-    limit(deps, `reset:${body.email}`, 3, HOUR);
+    // Como en el inicio de sesión: el cupo estricto es por correo e IP, para que nadie agote el del dueño, y el techo por correo frena
+    // el envío de enlaces en masa desde muchas IP. Va antes de buscar la cuenta, así responde igual exista o no.
+    limit(deps, `reset-pair:${req.ip}|${body.email}`, 3, HOUR);
+    limit(deps, `reset-email:${body.email}`, 10, HOUR);
     const [user] = await db.query<{ id: string }>("SELECT id FROM users WHERE email = $1", [body.email]);
     if (user) {
       const now = deps.now();

@@ -87,6 +87,10 @@ Un nombre y un emoji para reconocerlo: «Estudio», «Noche tranquila».
 - **Categorías** (solo en «Bloquear»): al marcar «Redes sociales», «Vídeo», «Juegos», «Compras», «Noticias», «Citas»… se **añaden a las listas del perfil** las apps de ese tipo que tienes instaladas y sus webs, y se ve cuántas. La categoría sigue activa: las apps de ese tipo que instales más adelante también se bloquean. Para dejar pasar una, desmarca la categoría y quítala de la lista.
 - **Dentro de apps**: bloquea solo una parte de una app (Shorts de YouTube, Reels y Stories de Instagram, Stories de Snapchat…). Cuando aparece, la app vuelve atrás; el resto de la app sigue funcionando.
 
+**Añadir las apps nuevas.** En un perfil que bloquea lo elegido, las apps que instales después de encender esta opción entran en él. Apagarla pide aprobación.
+
+**Importar desde un texto o un CSV.** Pega o elige un archivo con webs y palabras (hasta 256 KB y 1000 entradas por vez). Un dominio entra como web; lo que lleva ruta o no tiene punto, como palabra de la dirección. En «Permitir solo esto», añadir abre más cosas y pasa por la aprobación de siempre.
+
 ### 3.4 Cuándo: horario
 
 Uno o varios horarios por días de la semana, con selector de días (L M X J V S D, con atajos «Laborables», «Fines de semana», «Todos»), hora «Desde» y «Hasta» y una barra de 24 h que muestra el rango. Si «Hasta» es menor que «Desde», el horario **sigue al día siguiente** (por ejemplo, de 23:00 a 07:00). Sin horario, el perfil está activo siempre mientras esté encendido.
@@ -123,6 +127,10 @@ La vista previa muestra, sin poder cambiar nada, cómo está configurado el perf
 
 **Candado de un perfil.** En la pantalla de edición de un perfil ya creado, la tarjeta «Candado del perfil» lo protege **sin activar el modo estricto**: mientras está puesto no se puede apagar, pausar, editar ni borrar ese perfil (los demás siguen libres). Al ponerlo eliges uno o varios métodos de salida y hay que cumplirlos **todos** para quitarlo: esperar un tiempo, pedirlo y esperar (se concede tras la espera y vale 10 minutos), cargador conectado, escribir el PIN o que lo apruebe tu compañero por correo. Con el compañero entre los métodos, «Pedir quitar el candado» le manda el correo. «Seguir el horario» no se ofrece. Si el compañero se da de baja, el candado no se queda cerrado para siempre: pasadas 72 h se puede quitar. El candado no se guarda en las copias de seguridad ni se sincroniza entre teléfonos.
 
+**Bloquear la edición hasta una hora.** Una variante del candado: eliges una hora, como mucho a 24 h, y hasta entonces no se puede apagar, pausar, editar ni borrar el perfil. No se puede quitar antes.
+
+**Duplicar un horario.** Crea una copia apagada y sin candado, con «(copia)» en el nombre.
+
 ### 3.9 Plantillas de perfil
 
 Inicio → **Plantillas de perfil**. Cada tarjeta dice qué incluiría **en tu teléfono** («4 apps instaladas · 6 webs · 45 min al día») y «Crear perfil» lo crea y lo abre para editarlo. Hay plantillas generales (redes, vídeo, juegos, apuestas, citas, noticias, compras, música, mensajería con horario, concentración para estudiar, descanso nocturno) y, si tu app las trae, una sección **«Para ti»**. Crear nunca afloja nada, así que no pide aprobación.
@@ -153,11 +161,11 @@ Foco, descanso y número de bloques. Atajos 25/5, 50/10 y 90/20, con «−» y �
 
 ### 4.3 Ayúdame
 
-El botón de pánico. Eliges un tiempo y durante todo él se bloquea **todo el teléfono** salvo llamadas, emergencias y FocusGuard. Pide confirmar («No podrás deshacerlo hasta que termine el tiempo»). **No se puede deshacer**, ni con una aprobación. Muestra la cuenta atrás en la app y en el widget, y puede avisar a tu compañero. Está pensado para un impulso, no para planificar.
+El botón de pánico. Eliges un tiempo y durante todo él se bloquea **todo el teléfono** salvo llamadas, emergencias, FocusGuard y las apps que tengas en la lista de ignoradas, si las dejas libres también aquí (7.10). Pide confirmar («No podrás deshacerlo hasta que termine el tiempo»). **No se puede deshacer**, ni con una aprobación. Muestra la cuenta atrás en la app y en el widget, y puede avisar a tu compañero. Está pensado para un impulso, no para planificar.
 
 ### 4.4 Dormir
 
-Bloquea el teléfono **hasta la hora a la que despiertas**, no durante un número de minutos. Eliges la hora (atajos de 6:00 a 8:00 o el selector de hora), ves cuánto falta («dentro de 8 h 12 min») y confirmas. Queda permitido el **reloj y la alarma**, para que suene al despertar, y las apps que añadas (por ejemplo, tu diario). Las llamadas, las emergencias y FocusGuard nunca se bloquean. **No se puede deshacer** hasta la hora, ni con aprobación. Para la noche; para un impulso, Ayúdame.
+Bloquea el teléfono **hasta la hora a la que despiertas**, no durante un número de minutos. Eliges la hora (atajos de 6:00 a 8:00 o el selector de hora), ves cuánto falta («dentro de 8 h 12 min») y confirmas. Queda permitido el **reloj y la alarma**, para que suene al despertar, y las apps que añadas (por ejemplo, tu diario). Las llamadas, las emergencias y FocusGuard nunca se bloquean, y las apps ignoradas tampoco, si las dejas libres también aquí (7.10). **No se puede deshacer** hasta la hora, ni con aprobación. Para la noche; para un impulso, Ayúdame.
 
 ### 4.5 Quitar todos los bloqueos
 
@@ -224,7 +232,7 @@ Cómo se aprueba aflojar algo. Eliges **un** método:
 | Pasos | Caminar un número de pasos |
 | Compañero | Que lo apruebe desde su correo |
 
-La pantalla muestra las **solicitudes pendientes** (cuándo se pidieron, cuándo caducan) y permite **cancelarlas**. Lo que aprueba tu compañero se **aplica solo**, sin pulsar nada. Una solicitud al compañero caduca a las 48 h.
+La pantalla muestra las **solicitudes pendientes** (cuándo se pidieron, cuándo caducan) y permite **cancelarlas**. Lo que aprueba tu compañero se **aplica solo**, sin pulsar nada. Una solicitud al compañero caduca a las 48 h y puedes crear como mucho 5 en 24 h.
 
 **El correo del compañero** lleva el diseño de la app (con modo oscuro) y **un solo botón**, «Revisar la solicitud», que abre una página con el cambio pedido y los dos botones, «Aprobar el cambio» y «Rechazar el cambio». Abrir el enlace no decide nada: hace falta pulsar uno. Solo en la solicitud de desactivar el administrador (desinstalar), si en Aprobaciones elegiste una espera de 24 h o 72 h, esa espera va **antes** de mandarle el correo; en el resto de cambios, el método elegido sustituye al compañero.
 
@@ -289,6 +297,16 @@ Ninguno lo concede la app por ti: se activan desde los ajustes de Android.
 
 ---
 
+### 7.10 Otras protecciones
+
+- **Pausar música o vídeo**: al bloquear en pantalla una app que está sonando, se le manda pausa. Necesita el acceso a las notificaciones.
+- **Apps ignoradas**: no las bloquean los perfiles y no salen en las estadísticas. Con «Libres también en Ayúdame y Dormir» (encendido de serie) eliges si también escapan de esos dos; apagarlo es libre y encenderlo pide lo mismo que añadir una app. El filtro adulto, las apps nuevas y los navegadores dentro de apps siguen valiendo. Añadir una pide aprobación y no se puede con Ayúdame, Dormir ni un candado activos; los navegadores no se pueden ignorar.
+- **Navegadores que no se pueden leer**: apagado de serie. Bloquea los navegadores cuya barra de direcciones la app no sabe leer, con excepciones. Apagarlo o añadir una excepción pide aprobación.
+- **Redirección**: en lugar de la página en blanco puedes elegir una dirección (Android 11 o superior). No puede ser adulta ni estar bloqueada; si al abrirla se bloquea, se usa la página en blanco.
+- **Búsqueda segura sin VPN**: apagada de serie (Android 11 o superior). Reescribe la dirección de las búsquedas en Google, Bing, Yahoo, Yandex y DuckDuckGo. Para YouTube hace falta el filtro DNS.
+
+---
+
 ## 8. Cuenta, compañero y copias
 
 Ajustes → **Cuenta y compañero**.
@@ -299,7 +317,7 @@ Correo y contraseña en **tu** servidor (sin inicio con redes sociales). Hay que
 
 ### 8.2 Compañero de responsabilidad
 
-Lo invitas por correo y **tiene que aceptar** (el enlace vale 7 días). Cuando acepta, te llega una notificación. Recibe avisos (intentos de apagar la protección, bloqueos urgentes) y aprueba o rechaza tus solicitudes con un botón en su correo. Quitarlo también lo tiene que aprobar él.
+Lo invitas por correo y **tiene que aceptar** (el enlace vale 7 días). Cuando acepta, te llega una notificación. Recibe avisos (intentos de apagar la protección, bloqueos urgentes) y aprueba o rechaza tus solicitudes con un botón en su correo. Quitarlo también lo tiene que aprobar él. Si ya tienes un compañero que aceptó, **invitar a otro también lo tiene que aprobar**; mientras nadie haya aceptado solo puede haber una invitación pendiente.
 
 - **Avisos del teléfono**: qué le llega. Se pueden apagar con aprobación.
 - **Modo parental**: todos tus cambios pasan por él.
@@ -386,7 +404,7 @@ Ajustes → Hábitos. Son **avisos, no bloqueos**:
 | **Notificaciones guardadas** | Las notificaciones de apps bloqueadas se guardan 7 días en el teléfono para verlas después. Hace falta dar acceso a las notificaciones |
 | **Estadísticas de navegación** | Guardar webs visitadas (solo el dominio, 35 días) y contar el tiempo en incógnito |
 | **Copia a un archivo** | Sección 8.5 |
-| **PIN de la app** | Un PIN que se pide al abrir FocusGuard, y otra vez cada vez que sales de ella |
+| **PIN o patrón** | Se pide al abrir FocusGuard, y otra vez cada vez que sales de ella. El patrón une al menos 4 puntos y no sirve como PIN del modo estricto. Si lo olvidas, con la sesión iniciada puedes pedir un código a tu correo: abre la app y, sin modo estricto ni candado de perfil, deja poner uno nuevo. El compañero recibe un aviso |
 
 ---
 

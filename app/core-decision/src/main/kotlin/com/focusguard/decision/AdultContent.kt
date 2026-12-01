@@ -148,6 +148,13 @@ class AdultGate(private val screenIntervalMs: Long = 3_000, private val staleMs:
 
     private var last: Seen? = null
 
+    /**
+     * Tras un [check] con `scan` que no leyó la pantalla por haberla mirado hace nada: cuánto esperar para repetirlo (el texto que carga
+     * tarde no trae otro evento). Null si no hace falta.
+     */
+    var retryInMs: Long? = null
+        private set
+
     /** [screenTexts] devuelve null si no se pudo leer la ventana (no se recuerda: no es un «no hay nada»). */
     fun check(
         packageName: String,
@@ -161,12 +168,16 @@ class AdultGate(private val screenIntervalMs: Long = 3_000, private val staleMs:
         skipText: Boolean = false,
         screenTexts: () -> Collection<String>?,
     ): AdultMatch? {
+        retryInMs = null
         if (!enabled || exempt) return null
         url?.let(filter::checkUrl)?.let { return it }
         if (skipText) return null
         val seen = last?.takeIf { it.packageName == packageName }
         val age = seen?.let { nowMs - it.atMs }
-        if (seen != null && age != null && (age < screenIntervalMs || (!scan && age < staleMs))) return null
+        if (seen != null && age != null && (age < screenIntervalMs || (!scan && age < staleMs))) {
+            if (scan) retryInMs = screenIntervalMs - age
+            return null
+        }
         if (!scan) return null
         val texts = screenTexts() ?: return null
         val match = filter.checkScreenText(texts)

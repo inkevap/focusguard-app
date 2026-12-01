@@ -24,8 +24,8 @@ export interface IncomingEvent {
   label?: string;
 }
 
-/** Una etiqueta de una línea: sin saltos que permitan colar texto falso en el correo. */
-const tidy = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 100);
+/** Texto del teléfono en una sola línea (sin saltos que permitan colar texto falso en el correo), cortado a `max`. */
+export const tidy = (s: string, max = 100) => s.replace(/\s+/g, " ").trim().slice(0, max);
 
 export interface PartnerInfo {
   id: string;
@@ -125,19 +125,17 @@ export async function sendBlockedDigests(deps: Pick<Deps, "db" | "config" | "now
     await deps.db.tx(async (tx) => {
       // Sin compañeros con el resumen encendido, o con el resumen apagado después de recibir los eventos, no hay nada que mandar: se descartan.
       const wanting = (await acceptedPartners(tx, userId)).filter((p) => p.prefs.flags.blocked);
-      const due: PartnerInfo[] = [];
-      for (const p of wanting) if (await claimNotice(tx, `digest:${p.id}`, now, DIGEST_EVERY_MS)) due.push(p);
-      // Si alguno aún está dentro de su espera, los bloqueos esperan al siguiente turno para que no se pierdan para él.
-      if (wanting.length && due.length < wanting.length) return;
+      // Un solo turno por cuenta: el resumen sale para todos a la vez. Con un turno por compañero podían alternarse sin que saliera ninguno.
+      if (wanting.length && !(await claimNotice(tx, `digest:${userId}`, now, DIGEST_EVERY_MS))) return;
       const events = await tx.query<{ detail: { label?: string } }>("UPDATE events SET notified = true WHERE user_id = $1 AND NOT notified RETURNING detail", [userId]);
-      if (!due.length) return;
+      if (!wanting.length) return;
       const counts = new Map<string, number>();
       for (const e of events) {
         const label = e.detail.label ?? "algo bloqueado";
         counts.set(label, (counts.get(label) ?? 0) + 1);
       }
       const top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 5);
-      for (const partner of due) {
+      for (const partner of wanting) {
         if (await notifyPartner(tx, deps, partner, "blocked", now, (url) => digestMail({ to: partner.email, user: partner.userEmail, total: events.length, top, prefsUrl: url }))) sent++;
       }
     });
@@ -174,25 +172,44 @@ export async function checkHeartbeats(deps: Pick<Deps, "db" | "config" | "now">)
 /** Lo que el formato «bloqueadas,permitidas» deja pasar: solo dos números, nunca texto del teléfono en el correo. */
 const DNS_LABEL = /^(\d{1,9}),(\d{1,9})$/;
 
+const QUIET_TYPES = ["dns_counts", "urge_report"] as const;
+type QuietType = (typeof QUIET_TYPES)[number];
+
+/** Hasta dónde (hora de llegada al servidor) ha recibido ya un compañero los totales de un tipo. */
+const quietKey = (type: QuietType, partnerId: string) => `quiet:${type}:${partnerId}`;
+
 /**
- * Toma las etiquetas de los totales que aún no entraron en ningún informe y los marca como contados, en la misma transacción que
- * el correo: si el informe no sale, siguen esperando al siguiente; si sale, no se repiten.
+ * Toma las etiquetas de los totales que este compañero aún no ha recibido y anota hasta dónde llegan, en la misma transacción que
+ * el correo: si el informe no sale, siguen esperando al siguiente; si sale, no se le repiten.
  */
-async function peekQuiet(db: Db, userId: string, type: "dns_counts" | "urge_report"): Promise<string[]> {
-  const rows = await db.query<{ label: string | null }>("SELECT detail->>'label' AS label FROM events WHERE user_id = $1 AND type = $2 AND NOT reported ORDER BY ctid", [userId, type]);
+async function takeQuiet(db: Db, partner: PartnerInfo, type: QuietType): Promise<string[]> {
+  const key = quietKey(type, partner.id);
+  const rows = await db.query<{ label: string | null; received_at: Date }>(
+    `SELECT detail->>'label' AS label, received_at FROM events WHERE user_id = $1 AND type = $2 AND NOT reported
+        AND received_at > COALESCE((SELECT last_at FROM notice_state WHERE key = $3), '-infinity') ORDER BY received_at, ctid`,
+    [partner.userId, type, key],
+  );
+  // El corte es el último evento leído, no la hora actual: lo que llegue después queda para el siguiente informe.
+  // shortcut: un evento que se confirme tras esta lectura con una hora de llegada anterior se salta para este compañero; con más tráfico, anotar qué eventos recibió cada uno.
+  const last = rows.at(-1);
+  if (last) {
+    await db.query("INSERT INTO notice_state (key, last_at) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET last_at = GREATEST(notice_state.last_at, $2)", [key, last.received_at]);
+  }
   return rows.map((r) => r.label ?? "");
 }
 
 /**
- * Marca como contados los totales silenciosos de la cuenta, pero solo cuando todos sus compañeros con informe ya lo recibieron hoy: con varios compañeros
- * cada uno los necesita en su informe, y el primero no debe gastarlos para los demás.
+ * Marca como contados los totales que ya recibieron todos los compañeros que los esperan (informe diario y ese tipo encendidos). Si
+ * a alguno no le llega, quedan sin marcar hasta que se borran, pero a los demás no se les repiten: cada uno lleva su propio corte.
  */
-async function settleQuiet(db: Db, partners: PartnerInfo[], userId: string, today: string): Promise<void> {
-  for (const p of partners.filter((x) => x.userId === userId && x.prefs.flags.daily_report)) {
-    const [sentToday] = await db.query("SELECT 1 FROM notice_state WHERE key = $1", [`report:${p.id}:${today}`]);
-    if (!sentToday) return;
+async function settleQuiet(db: Db, partners: PartnerInfo[], userId: string): Promise<void> {
+  for (const type of QUIET_TYPES) {
+    const keys = partners.filter((p) => p.userId === userId && p.prefs.flags.daily_report && p.prefs.flags[type]).map((p) => quietKey(type, p.id));
+    if (!keys.length) continue;
+    const cuts = await db.query<{ last_at: Date }>("SELECT last_at FROM notice_state WHERE key = ANY($1) ORDER BY last_at", [keys]);
+    if (cuts.length < keys.length) continue;
+    await db.query("UPDATE events SET reported = true WHERE user_id = $1 AND type = $2 AND NOT reported AND received_at <= $3", [userId, type, cuts[0]!.last_at]);
   }
-  await db.query("UPDATE events SET reported = true WHERE user_id = $1 AND type IN ('dns_counts','urge_report') AND NOT reported", [userId]);
 }
 
 /** Suma los totales de consultas DNS pendientes de contar; `null` si no hay ninguno. */
@@ -268,15 +285,17 @@ export async function sendDailyReports(deps: Pick<Deps, "db" | "config" | "now">
         now,
         async (url) => {
           const rows = await tx.query<{ type: string; n: number }>("SELECT type, count(*)::int AS n FROM events WHERE user_id = $1 AND received_at > $2 GROUP BY type", [partner.userId, new Date(now.getTime() - DAY)]);
-          const dns = partner.prefs.flags.dns_counts ? dnsTotals(await peekQuiet(tx, partner.userId, "dns_counts")) : null;
-          const urges = partner.prefs.flags.urge_report ? urgeSummary(await peekQuiet(tx, partner.userId, "urge_report")) : null;
-          return reportMail({ to: partner.email, user: partner.userEmail, counts: Object.fromEntries(rows.map((r) => [r.type, r.n])), dns, urges, prefsUrl: url });
+          const dns = partner.prefs.flags.dns_counts ? dnsTotals(await takeQuiet(tx, partner, "dns_counts")) : null;
+          const urges = partner.prefs.flags.urge_report ? urgeSummary(await takeQuiet(tx, partner, "urge_report")) : null;
+          // Se guarda lo que quiere cualquier compañero: cada informe lleva solo lo que su destinatario tiene encendido.
+          const counts = Object.fromEntries(rows.filter((r) => partner.prefs.flags[r.type as PrefKey]).map((r) => [r.type, r.n]));
+          return reportMail({ to: partner.email, user: partner.userEmail, counts, dns, urges, prefsUrl: url });
         },
         { key: `report:${partner.id}:${today}`, gapMs: REPORT_GAP_MS },
       );
       if (ok) {
         sent++;
-        await settleQuiet(tx, partners, partner.userId, today);
+        await settleQuiet(tx, partners, partner.userId);
       }
     });
   }

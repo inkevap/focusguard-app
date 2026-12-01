@@ -122,6 +122,7 @@ class LockScreenView(
             BlockReason.SUB_APP -> R.string.lock_reason_subapp
             BlockReason.NEW_APP -> R.string.lock_reason_new_app
             BlockReason.EMBEDDED_BROWSER -> R.string.lock_reason_embedded_browser
+            BlockReason.UNSUPPORTED_BROWSER -> R.string.lock_reason_unsupported_browser
             BlockReason.ADULT_CONTENT -> R.string.lock_reason_adult
             BlockReason.IMAGE_CONTENT -> R.string.lock_reason_image
             BlockReason.PRIVATE_BROWSING -> R.string.lock_reason_private

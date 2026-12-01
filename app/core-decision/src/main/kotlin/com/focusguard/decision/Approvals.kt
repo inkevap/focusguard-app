@@ -88,6 +88,14 @@ object Approvals {
         else -> null
     }
 
+    /** ¿Es una solicitud para el compañero que todavía no ha salido hacia el servidor? */
+    fun awaitsSending(request: ApprovalRequest): Boolean = request.mode == ApprovalMode.PARTNER && request.remoteId == null
+
+    /** Las solicitudes que [new] sustituye (misma acción) y que siguen vivas en el servidor: hay que retirarlas para que su enlace deje de valer. */
+    fun replacedOnServer(pending: List<ApprovalRequest>, new: ApprovalRequest): List<ApprovalRequest> = pending.filter {
+        it.actionKey == new.actionKey && it.id != new.id && it.mode == ApprovalMode.PARTNER && it.remoteId != null && it.remote == RemoteStatus.WAITING
+    }
+
     fun phrase(index: Int): String = PHRASES[Math.floorMod(index, PHRASES.size)]
 
     fun evaluate(request: ApprovalRequest, progress: ApprovalProgress, now: Instant): ApprovalStatus = when (request.mode) {
@@ -119,7 +127,11 @@ object Approvals {
         actionKey == "day_start" -> "Cambiar el inicio del día"
         actionKey == "new_apps" -> "Quitar o aflojar el bloqueo de apps recién instaladas"
         actionKey == "embedded_browsers" -> "Quitar o aflojar el bloqueo de navegadores dentro de apps"
+        actionKey == "ignored_apps" -> "Dejar apps fuera de los bloqueos de perfiles y de las estadísticas"
+        actionKey == "ignored_in_panic" -> "Dejar las apps ignoradas libres también durante Ayúdame y Dormir"
+        actionKey == "unsupported_browsers" -> "Quitar o aflojar el bloqueo de navegadores no compatibles"
         actionKey == "fold_floating" -> "Dejar de cerrar las ventanas flotantes"
+        actionKey == "safe_search_off" -> "Dejar de forzar la búsqueda segura en los buscadores"
         actionKey == "dns_off" -> "Apagar el filtro DNS (deja de aplicarse a todo el teléfono)"
         actionKey == "dns_exclude" -> "Dejar una app fuera del filtro DNS"
         actionKey == "adult_allow" -> "Dejar pasar algo del filtro de contenido adulto"

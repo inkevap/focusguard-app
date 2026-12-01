@@ -231,6 +231,11 @@ data class Profile(
     /** Solo un Bloquear ya la cambia; el resto de perfiles se terminan como siempre. */
     val endPolicy: EndPolicy = EndPolicy.ANYTIME,
     val endConditions: EndConditions = EndConditions(),
+    /**
+     * Con valor (solo en modo bloquear), el perfil incluye también las apps instaladas desde ese momento (A10). No se guardan en [apps]:
+     * se decide por su fecha de instalación.
+     */
+    val addNewAppsSince: Instant? = null,
 ) {
     /**
      * ¿Hay alguna manera de terminarlo antes de tiempo, a mano o con aprobación? El bloqueo de pánico, Dormir y un Bloquear ya «solo al acabar el tiempo»

@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { createRequest, effectiveStatus, type RequestStatus } from "../approvals.js";
 import { ownedDevice } from "../devices.js";
-import { DAY, HOUR, HttpError, limit, parse, schemas, type Deps } from "../http.js";
+import { HOUR, HttpError, limit, parse, schemas, type Deps } from "../http.js";
 import { spendBySubject } from "../tokens.js";
 
 const createBody = z.object({
@@ -15,15 +15,11 @@ const createBody = z.object({
   detail: z.record(z.string(), z.unknown()).refine((d) => JSON.stringify(d).length <= 2000).default({}),
 });
 
-/** Cupo de solicitudes por usuario, compartido por todas las rutas que crean una. */
-export const limitRequests = (deps: Deps, userId: string) => limit(deps, `request-user:${userId}`, 3, DAY);
-
 export function requestRoutes(app: FastifyInstance, deps: Deps) {
   const { db } = deps;
 
   app.post("/requests", async (req, reply) => {
     const body = parse(createBody, req.body);
-    limitRequests(deps, req.userId);
     limit(deps, `request-ip:${req.ip}`, 20, HOUR);
     await ownedDevice(db, req.userId, body.deviceId);
     const created = await db.tx((tx) =>

@@ -6,7 +6,10 @@ import com.focusguard.model.ApprovalRequest
 /** ¿Hay aprobaciones activadas? Si sí, crea la solicitud. Las pantallas pasan por [ChangeGuard], no por aquí. */
 class ApprovalGate(private val repository: ApprovalRepository) {
 
-    val required: Boolean get() = repository.mode.value != ApprovalMode.NONE
+    /** Cómo eligió el usuario aprobar los cambios. */
+    val mode: ApprovalMode get() = repository.mode.value
+
+    val required: Boolean get() = mode != ApprovalMode.NONE
 
     fun hasPending(actionKey: String): Boolean = repository.pending.value.any { it.actionKey == actionKey }
 

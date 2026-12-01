@@ -50,6 +50,8 @@ data class ProfileEntity(
     val endRadiusM: Int? = null,
     /** Desde cuándo se puede pedir terminarlo, si se eligió una espera. */
     val endWaitUntilMs: Long? = null,
+    /** Desde cuándo se añaden las apps nuevas al perfil; nulo si no se añaden. */
+    val autoAddSinceMs: Long? = null,
 )
 
 @Entity(

@@ -84,7 +84,7 @@ object Notices {
     ): List<Notice> = profiles.filter { it.noticeable(now) }.flatMap { profile ->
         listOfNotNull(
             if (settings.scheduleStarting) scheduleStarting(profile, localNow) else null,
-            if (settings.limitNearing) limitNearing(profile, usage[profile.id], localNow, dayStartMinute, zone) else null,
+            if (settings.limitNearing) limitNearing(profile, usage[profile.id], now, localNow, dayStartMinute, zone) else null,
             if (settings.scheduleEnded) scheduleEnded(profile, localNow) else null,
         )
     } + (if (settings.pauseEnding) profiles.mapNotNull { pauseNotice(it, now) } else emptyList()) + listOfNotNull(
@@ -147,13 +147,13 @@ object Notices {
     }
 
     /** Solo con límites más largos que el margen: en uno de 5 minutos o menos el aviso saltaría nada más empezar. */
-    private fun limitNearing(profile: Profile, usage: ProfileUsage?, localNow: LocalDateTime, dayStartMinute: Int, zone: ZoneId): Notice? {
+    private fun limitNearing(profile: Profile, usage: ProfileUsage?, now: Instant, localNow: LocalDateTime, dayStartMinute: Int, zone: ZoneId): Notice? {
         val limit = profile.limit?.takeIf { it.kind == LimitKind.TIME && it.amount > LIMIT_LEFT_MINUTES } ?: return null
         val used = usage ?: return null
         val leftMs = limit.amount * 60_000L - used.timeMs
         if (leftMs <= 0 || leftMs > LIMIT_LEFT_MINUTES * 60_000L) return null
         val periodStart = Periods.startMs(limit.period, localNow, dayStartMinute, zone)
-        if (used.periodStartMs != periodStart) return null
+        if (!Periods.samePeriod(used.periodStartMs, periodStart, now.toEpochMilli(), limit.period)) return null
         return Notice("limit:${profile.id}:$periodStart", NoticeKind.LIMIT_NEARING, profile.id, profile.title, ((leftMs + 59_999) / 60_000).toInt())
     }
 }

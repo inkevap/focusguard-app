@@ -103,6 +103,7 @@ private fun reasonLabel(reason: BlockReason) = when (reason) {
     BlockReason.SUB_APP -> "Secciones dentro de apps (Shorts, Reels…)"
     BlockReason.NEW_APP -> "Apps recién instaladas"
     BlockReason.EMBEDDED_BROWSER -> "Navegadores dentro de apps"
+    BlockReason.UNSUPPORTED_BROWSER -> "Navegadores no compatibles"
     BlockReason.ADULT_CONTENT -> "Contenido adulto (webs y palabras)"
     BlockReason.IMAGE_CONTENT -> "Imágenes explícitas detectadas"
     BlockReason.PRIVATE_BROWSING -> "Pestañas privadas bloqueadas"
@@ -111,13 +112,13 @@ private fun reasonLabel(reason: BlockReason) = when (reason) {
 }
 
 private fun areaText(area: PartnerArea): Pair<String, String?> = when (area) {
-    PartnerArea.PROFILES_EDIT -> "Editar, apagar o borrar perfiles" to "Incluye los límites y los horarios."
+    PartnerArea.PROFILES_EDIT -> "Editar, apagar o borrar perfiles" to "Incluye los límites, los horarios y las apps ignoradas."
     PartnerArea.PROFILES_PAUSE -> "Pausar perfiles y terminar bloqueos antes de tiempo" to null
-    PartnerArea.ADULT_FILTER -> "Filtro de contenido adulto" to "Apagarlo, quitar palabras o webs, dejar pasar algo o dejar de leer el texto de una app."
+    PartnerArea.ADULT_FILTER -> "Filtro de contenido adulto" to "Apagarlo, quitar palabras o webs, dejar pasar algo, dejar de leer el texto de una app o apagar la búsqueda segura."
     PartnerArea.DNS_FILTER -> "Filtro DNS" to "Apagarlo o dejar una app fuera."
     PartnerArea.IMAGES -> "Detección de imágenes" to "Apagarla, bajar la sensibilidad, vigilar menos o reducir el modo dinámico."
     PartnerArea.NEW_APPS -> "Bloqueo de apps recién instaladas" to null
-    PartnerArea.EMBEDDED_BROWSERS -> "Bloqueo de navegadores dentro de apps" to null
+    PartnerArea.EMBEDDED_BROWSERS -> "Bloqueo de navegadores dentro de apps y no compatibles" to "Apagarlos, quitar apps o añadir excepciones."
     PartnerArea.FLOATING_WINDOWS -> "Cerrar ventanas flotantes" to null
     PartnerArea.APPROVAL_MODE -> "Cómo se aprueban los cambios (Aprobaciones)" to null
     PartnerArea.DAY_START -> "Hora de inicio del día" to "Mover el reloj acorta esperas y reinicia límites."
@@ -130,6 +131,7 @@ private fun areaText(area: PartnerArea): Pair<String, String?> = when (area) {
 private fun noticeLabel(type: PartnerEventType) = when (type) {
     PartnerEventType.BLOCKED -> "Cada vez que intento abrir algo bloqueado (resumen)"
     PartnerEventType.SETTINGS_ATTEMPT -> "Intento entrar en los ajustes que desactivan la protección"
+    PartnerEventType.PIN_RECOVERY -> "Olvido el PIN o el patrón y pido un código"
     PartnerEventType.UNINSTALL_ATTEMPT -> "Intento desinstalar la app"
     PartnerEventType.PROTECTION_OFF -> "Se apaga una protección (accesibilidad, administrador…)"
     PartnerEventType.PANIC -> "Uso el botón de pánico"

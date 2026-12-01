@@ -46,7 +46,7 @@ fun AdultScreen(viewModel: AdultViewModel, onBack: () -> Unit) {
     val snackbar = rememberMessageSnackbar(viewModel.message, viewModel::clearMessage)
     var picking by rememberSaveable { mutableStateOf(false) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val browsers = remember { com.focusguard.service.BrowserTable.fromAssets(ctx) }
+    val browsers = remember { com.focusguard.service.BrowserTable.load(ctx) }
     AdultContentBody(
         state = state,
         syncing = viewModel.syncing,

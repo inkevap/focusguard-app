@@ -3,6 +3,7 @@ package com.focusguard.data
 import android.content.Context
 import com.focusguard.server.ApiResult
 import com.focusguard.server.PartnerInfo
+import com.focusguard.server.PartnerInvite
 import com.focusguard.server.PartnerRemoval
 import com.focusguard.server.map
 import com.focusguard.server.ServerApi
@@ -125,8 +126,14 @@ class PartnerRepository(private val api: ServerApi, private val store: PartnerSt
         return !wasActive && isActive
     }
 
-    /** Invitar a otro compañero (hasta [MAX_PARTNERS]); no cambia al principal si ya hay uno que aceptó. */
-    suspend fun invite(email: String): ApiResult<Unit> = api.invitePartner(email).map { setAll(_partners.value.filterNot { p -> p.id == it.id } + it) }
+    /**
+     * Invitar a un compañero (hasta [MAX_PARTNERS]); no cambia al principal si ya hay uno que aceptó. Con alguno aceptado la invitación la
+     * aprueba antes él: aquí no se aplica nada, y el servidor la manda cuando lo haga.
+     */
+    suspend fun invite(email: String): ApiResult<PartnerInvite> = api.invitePartner(email).map {
+        if (it is PartnerInvite.Invited) setAll(_partners.value.filterNot { p -> p.id == it.partner.id } + it.partner)
+        it
+    }
 
     /** Cancelar una invitación es libre; quitar a quien ya aceptó pide su aprobación (devuelve el id de esa solicitud). */
     suspend fun remove(id: String? = null): ApiResult<PartnerRemoval> {

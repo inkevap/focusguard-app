@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.9.0 (2026-11-30)
+
+- Nuevas opciones de bloqueo: pausar la música o el vídeo de la app bloqueada (usa el acceso a notificaciones), añadir solas a un perfil las apps que instales, bloquear los navegadores que no se pueden leer, elegir a qué dirección va el navegador al bloquear una web y forzar la búsqueda segura sin VPN (Android 11 o superior).
+- Apps ignoradas editables, en Protección. Tú eliges si quedan libres también en Ayúdame y Dormir.
+- Perfiles: importar una lista, duplicar un perfil y ponerle candado hasta una hora (máximo 24 horas).
+- Entrada a la app: patrón de desbloqueo y recuperación del PIN o patrón con un código al correo de tu cuenta.
+- La app puede descargar del servidor tablas nuevas de identificadores y categorías. Solo añaden, no quitan.
+- Aprobaciones: los envíos que fallan se reintentan, el cupo es de 5 solicitudes cada 24 horas e invitar a otro compañero lo aprueba quien ya aceptó.
+- Corregido: cambiar de zona horaria ya no reinicia el uso acumulado; el lanzador, el teclado y el marcador que estés usando nunca se bloquean, aunque los hayas cambiado.
+- El servidor cambia (correos, límites de acceso y de recuperación, copias de seguridad): actualízalo, a ser posible antes que la app. Una app antigua con el servidor nuevo falla al invitar a un segundo compañero.
+
 ## 0.8.6 (2026-11-19)
 
 - Vuelve el bloqueo de pantalla dividida, ahora fiable. Solo se considera dividida cuando el sistema informa del divisor entre las dos apps (o, si el teléfono no lo informa, cuando dos ventanas reparten la pantalla sin taparse y ninguna es de pantalla completa) y la situación dura unos 0,4 segundos. Cambiar de app, abrir el teclado, ver un estado de WhatsApp o la depuración inalámbrica ya no cuentan como división ni te llevan al inicio.

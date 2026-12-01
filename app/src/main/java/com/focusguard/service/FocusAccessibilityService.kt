@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.media.session.MediaSessionManager
 import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
@@ -29,6 +31,7 @@ import com.focusguard.appLabel
 import com.focusguard.data.ApprovalRepository
 import com.focusguard.data.BlockGate
 import com.focusguard.data.CategoryCatalog
+import com.focusguard.data.DatasetRepository
 import com.focusguard.data.BlockLog
 import com.focusguard.data.EmergencyRepository
 import com.focusguard.data.InstallTimes
@@ -74,16 +77,21 @@ import com.focusguard.vision.ImageHistory
 import com.focusguard.vision.NudeNetScorer
 import com.focusguard.vision.ImageProbe
 import com.focusguard.vision.ImageProbeStats
+import com.focusguard.decision.NeverBlock
 import com.focusguard.decision.NewApps
 import com.focusguard.decision.LockBlockers
 import com.focusguard.decision.Notice
 import com.focusguard.decision.NoticeKind
 import com.focusguard.decision.HabitInputs
+import com.focusguard.decision.IgnoredApps
 import com.focusguard.decision.MoodPromptSettings
 import com.focusguard.decision.Notices
 import com.focusguard.decision.NudgeTracker
 import com.focusguard.decision.Reminder
 import com.focusguard.decision.ProtectedTimeAccumulator
+import com.focusguard.decision.RedirectAddress
+import com.focusguard.decision.SafeSearch
+import com.focusguard.decision.SafeSearchLimiter
 import com.focusguard.decision.Streaks
 import com.focusguard.decision.Periods
 import com.focusguard.decision.ProfileActivation
@@ -121,6 +129,7 @@ import com.focusguard.model.ForegroundState
 import com.focusguard.model.Profile
 import com.focusguard.model.ProfileKind
 import com.focusguard.model.StrictProtection
+import com.focusguard.model.LimitPeriod
 import com.focusguard.model.LimitScope
 import com.focusguard.model.ProfileUsage
 import com.focusguard.model.UsageKey
@@ -132,11 +141,13 @@ import java.time.LocalDateTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
@@ -161,7 +172,8 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
     private val lockStyle: LockStyleRepository by inject()
     private val health: ServiceHealth by inject()
     private val noticeLedger: NoticeLedger by inject()
-    private val subAppCatalog: SubAppCatalog by inject()
+    private val datasets: DatasetRepository by inject()
+    private lateinit var subAppCatalog: SubAppCatalog
     private val webStats: WebStats by inject()
     private val blockGate: BlockGate by inject()
     private val notificationLog: NotificationLog by inject()
@@ -175,7 +187,12 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
     private val dnsFilter: DnsFilter by inject()
     private val wrongBlocks: WrongBlockReporter by inject()
     private val permissionChecker: PermissionChecker by inject()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    // Un fallo suelto en segundo plano (la base de datos que no responde, el disco lleno) se apunta y no tumba la app.
+    private val faultHandler = CoroutineExceptionHandler { _, e -> Faults.record(SOURCE_FAULTS, "fallo inesperado en segundo plano", e) }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + faultHandler)
+
+    /** Para lo que tiene que terminar aunque el servicio se esté cerrando: no se cancela con él. */
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + faultHandler)
     private val handler = Handler(Looper.getMainLooper())
     private val splitTracker = SplitScreenTracker()
     private val splitRecheck = Runnable { checkSplitScreen() }
@@ -183,10 +200,16 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
     private lateinit var browsers: BrowserTable
     private lateinit var prep: BrowserPrepRunner
     private lateinit var decider: BlockDecider
-    private val categories: CategoryTable by lazy { CategoryCatalog.fromAssets(this) }
+    private lateinit var categories: CategoryTable
     private var neverBlock: Set<String> = emptySet()
     private var cameraAndGallery: Set<String> = emptySet()
     private var overlayPackages: Set<String> = emptySet()
+    private var rolesCheckedFor: String? = null
+    private var rolesCheckedMs = 0L
+    private var lastRolesRefreshMs = 0L
+
+    /** Navegador y momento de la última vez que se le escribió la dirección elegida (B3). */
+    private var redirected: Pair<String, Long>? = null
     private var profiles: List<Profile> = emptyList()
     private var needsDevice = false
     private var imageProbe: ImageProbe? = null
@@ -214,8 +237,10 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
     @Volatile private var moodLoaded = false
     private var lastPurgeMs = 0L
     private val webCounter = WebUsageCounter()
+    private val safeSearchLimiter = SafeSearchLimiter()
     private var incognitoSeen: Pair<String, Long>? = null
     private val webViewChecks = HashMap<String, Pair<Long, Boolean>>()
+    private val webBrowserChecks = HashMap<String, Boolean>()
     private var lastWebPruneDay: LocalDate? = null
 
     private var overlay: View? = null
@@ -227,19 +252,32 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
     private val recheckSubApps = Runnable {
         rootInActiveWindow?.packageName?.toString()?.let { guardSubApps(it, clock.now()) }
     }
+    /** El texto que carga tarde no trae otro evento: se vuelve a mirar cuando acaba el intervalo de [AdultGate]. */
+    private val recheckAdult = Runnable {
+        rootInActiveWindow?.packageName?.toString()?.let { pkg ->
+            val decision = decide(currentState(pkg), scan = true)
+            if (decision is BlockDecision.Block) block(decision, pkg)
+        }
+    }
     private var currentActivity: String? = null
 
     override fun onServiceConnected() {
         dnsFilter.ensureRunning()
-        browsers = BrowserTable.fromAssets(this)
+        loadTables()
         notifier = Notifier(this)
         appLabel = getString(R.string.app_name)
-        neverBlock = NeverBlockProvider.build(this)
+        refreshNeverBlock()
         cameraAndGallery = NeverBlockProvider.cameraAndGalleryPackages(this)
-        overlayPackages = NeverBlockProvider.overlayPackages(this)
         decider = newDecider(settings.dayStartMinute.value)
         blockGate.install { pkg -> decide(stateOf(pkg)) is BlockDecision.Block }
         scope.launch { settings.dayStartMinute.collect { decider = newDecider(it) } }
+        // Identificadores o categorías recién descargados: valen sin reiniciar el servicio.
+        scope.launch {
+            datasets.revision.drop(1).collect {
+                loadTables()
+                decider = newDecider(settings.dayStartMinute.value)
+            }
+        }
         scope.launch {
             repository.profiles.collect {
                 profiles = it
@@ -288,13 +326,39 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
         // Basta saber el día del último ánimo apuntado para saber si hoy ya se respondió.
         scope.launch { habits.lastMoodDay.collect { lastMoodDay = it; moodLoaded = true } }
         scope.launch {
-            usage.putAll(usageRepository.loadAll())
-            targetUsage.putAll(usageRepository.loadTargets())
+            // Si no se puede leer, el ciclo arranca igual (sin él no se cuenta ni se bloquea por límites) y lo vuelve a intentar.
+            loadUsage()
             trackUsage()
         }
         scope.launch { pollForegroundFallback() }
         // La señal de vida va al final: quien espera a que el servicio esté listo (el bloqueo de arranque) no debe verla antes de que decida.
         health.beat(clock.now())
+    }
+
+    /** Lanzador, teclado y marcador de ahora: cambian sin que se instale nada. */
+    private fun refreshNeverBlock() {
+        overlayPackages = NeverBlockProvider.overlayPackages(this)
+        val fresh = NeverBlockProvider.build(this)
+        if (fresh == neverBlock) return
+        neverBlock = fresh
+        if (::decider.isInitialized) decider = newDecider(settings.dayStartMinute.value)
+    }
+
+    /** Se pregunta antes de bloquear [packageName], no en cada evento: insistiendo la misma app, como mucho una vez por intervalo. */
+    private fun neverBlockBefore(packageName: String): Set<String> {
+        val nowMs = SystemClock.elapsedRealtime()
+        if (packageName != rolesCheckedFor || nowMs - rolesCheckedMs >= MIN_BLOCK_INTERVAL_MS) {
+            rolesCheckedFor = packageName
+            rolesCheckedMs = nowMs
+            refreshNeverBlock()
+        }
+        return neverBlock
+    }
+
+    private fun loadTables() {
+        browsers = BrowserTable.load(this)
+        subAppCatalog = SubAppCatalog.load(this)
+        categories = CategoryCatalog.load(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -330,7 +394,28 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
             }
         }
         val decision = decide(state, now, scan = true)
-        if (decision is BlockDecision.Block) block(decision, packageName) else guardSubApps(packageName, now)
+        if (decision is BlockDecision.Block) {
+            block(decision, packageName)
+        } else {
+            guardSubApps(packageName, now)
+            forceSafeSearch(state)
+        }
+    }
+
+    /**
+     * B9: si la barra enseña una búsqueda sin su parámetro seguro, se vuelve a abrir con él. Con la barra enfocada se está escribiendo.
+     * shortcut: solo Android 11 o superior (hace falta enviar la barra sin teclado) y solo si el navegador enseña la dirección entera de la
+     * búsqueda; si no basta, el filtro DNS la fuerza para todo el teléfono.
+     */
+    private fun forceSafeSearch(state: ForegroundState) {
+        val url = state.url ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !settings.safeSearch.value || state.packageName in neverBlock) return
+        // Mientras se prepara ese navegador no se toca su barra.
+        if (::prep.isInitialized && prep.currentPackage == state.packageName) return
+        val rewrite = SafeSearch.rewrite(url) ?: return
+        val bar = addressBarNode(state.packageName) ?: return
+        if (bar.isFocused || !safeSearchLimiter.allow(rewrite.key, SystemClock.elapsedRealtime())) return
+        typeAddress(state.packageName, rewrite.url)
     }
 
     /** El evento es de una app sin ninguna ventana visible mientras otra es la activa (ver [WindowEvents.isGhost]). */
@@ -343,7 +428,7 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
 
     /** Si un perfil activo bloquea una sección de esta app (Shorts, Reels…) y está en pantalla, vuelve atrás. */
     private fun guardSubApps(packageName: String, now: Instant) {
-        if (!anySubApps || !subAppCatalog.detector.covers(packageName)) return
+        if (!anySubApps || !subAppCatalog.detector.covers(packageName) || packageName in ignoredApps()) return
         val nowMs = now.toEpochMilli()
         if (nowMs - lastSubAppCheckMs < SUBAPP_CHECK_INTERVAL_MS) {
             // Un evento frenado no se pierde: se repite una vez cuando acaba el intervalo.
@@ -549,15 +634,14 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
         health.clear()
         blockGate.clear()
         handler.removeCallbacksAndMessages(null)
-        val ids = profiles.mapTo(mutableSetOf()) { it.id }
-        val snapshot = usage.filterKeys { it in ids }.toMap()
-        val targetSnapshot = targetUsage.filterKeys { it.profileId in ids }.toMap()
+        val (snapshot, targetSnapshot) = usageToSave()
         // El contador se vacía aquí, en el hilo principal donde se escribe; lo que se guarda va aparte.
         val webs = webCounter.drain()
         val today = clock.localAt(clock.now()).toLocalDate()
         val protectedByDay = protectedTime.drain()
-        CoroutineScope(Dispatchers.IO).launch {
-            streaks.addProtected(protectedByDay)
+        ioScope.launch {
+            // Por separado: si falla el tiempo protegido, el uso se guarda igual.
+            runCatching { streaks.addProtected(protectedByDay) }.onFailure { Faults.record(SOURCE_FAULTS, "no se pudo guardar el tiempo protegido", it) }
             persist(snapshot, targetSnapshot, webs, today)
         }
         imageProbe?.stop()
@@ -581,7 +665,8 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
     private fun decide(state: ForegroundState, now: Instant = clock.now(), scan: Boolean = false): BlockDecision {
         val decision = decideProfiles(state, now)
         // El contenido adulto va después de los perfiles: si un perfil ya bloquea, se muestra su motivo. No lo suspende un desbloqueo de emergencia.
-        return if (decision is BlockDecision.Allow) decideAdult(state, now, scan) else decision
+        val result = if (decision is BlockDecision.Allow) decideAdult(state, now, scan) else decision
+        return NeverBlock.confirm(result, state.packageName) { neverBlockBefore(state.packageName) }
     }
 
     /** D3 y D4: la dirección de la barra del navegador y, con un tope de frecuencia, el texto de la pantalla. */
@@ -601,6 +686,10 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
             // Solo la ventana activa: si es de otra app no se sabe nada de esta.
             if (rootInActiveWindow?.packageName?.toString() == state.packageName) readScreen(state.packageName).texts else null
         }
+        adultGate.retryInMs?.let {
+            handler.removeCallbacks(recheckAdult)
+            handler.postDelayed(recheckAdult, it)
+        }
         if (match == null) return BlockDecision.Allow
         // Una web bloqueada por su dirección tiene dominio; una pantalla bloqueada por su texto (o con una dirección ya vieja), solo la app.
         val byUrl = state.url?.let(adultFilter.filter.value::checkUrl) != null
@@ -614,12 +703,24 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
     private fun decideProfiles(state: ForegroundState, now: Instant): BlockDecision =
         decider.decide(
             state, profiles, now, usage, currentDeviceContext(), emergency.activeUntil, targetUsage,
+            ignored = ignoredApps(),
+            ignoredInPanic = settings.ignoredInPanic.value,
+            unsupportedBrowser = { isUnsupportedBrowser(state.packageName) },
             webViewApp = { hasWebView(state.packageName) },
             newAppUntil = settings.newApps.value.takeIf { it.enabled }
                 ?.let { NewApps.blockedUntil(it, installTimes.of(state.packageName, now.toEpochMilli()), now) },
         )
 
     private fun newDecider(dayStartMinute: Int) = BlockDecider(neverBlock, dayStartMinute = dayStartMinute, categories = categories)
+
+    /** ¿Es un navegador que no se puede leer y hay que bloquearlo (B5)? La consulta al sistema se recuerda hasta la siguiente purga. */
+    private fun isUnsupportedBrowser(packageName: String): Boolean =
+        settings.unsupportedBrowsers.value.blocks(packageName, readable = browsers.isBrowser(packageName)) { opensAnyWeb(packageName) }
+
+    private fun opensAnyWeb(packageName: String) = webBrowserChecks.getOrPut(packageName) { packageManager.isWebBrowser(packageName) }
+
+    /** Las apps ignoradas (A14) sin ningún navegador, aunque lo haya pasado a ser después de añadirlo. */
+    private fun ignoredApps(): Set<String> = IgnoredApps.effective(settings.ignoredApps.value) { browsers.isBrowser(it) || opensAnyWeb(it) }
 
     /**
      * ¿Enseña esta app una vista web ahora y el ajuste de navegadores integrados la alcanza (B8)? Solo se mira la ventana
@@ -652,12 +753,18 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
     }
 
     /** Una app sin dirección: la web de un navegador no se conoce fuera de primer plano. */
-    private fun stateOf(packageName: String) = ForegroundState(packageName, url = null, isBrowser = browsers.isBrowser(packageName))
+    private fun stateOf(packageName: String) =
+        ForegroundState(packageName, url = null, isBrowser = browsers.isBrowser(packageName), installedAt = installedAt(packageName))
+
+    /** La fecha de instalación solo se consulta si algún perfil añade las apps nuevas (A10). */
+    private fun installedAt(packageName: String): Instant? =
+        if (profiles.none { it.addNewAppsSince != null }) null
+        else installTimes.of(packageName, clock.nowMs())?.let(Instant::ofEpochMilli)
 
     private fun currentState(packageName: String): ForegroundState {
         val isBrowser = browsers.isBrowser(packageName)
         val url = if (isBrowser) readAddressBar(packageName) else null
-        return ForegroundState(packageName, url, isBrowser)
+        return ForegroundState(packageName, url, isBrowser, installedAt(packageName))
     }
 
     private fun readAddressBar(packageName: String): String? =
@@ -682,14 +789,39 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
             showLockScreen(decision)
             return
         }
+        // La dirección elegida (B3) resultó bloqueada, p. ej. por su texto: si se queda en la pestaña, el navegador se bloquea cada vez que se abre.
+        if (decision.reason in WEB_REASONS && browsers.isBrowser(packageName) &&
+            RedirectAddress.blockedAgain(settings.redirectAddress.value, readAddressBar(packageName), msSinceRedirect(packageName)) &&
+            typeAddress(packageName, RedirectAddress.BLANK)
+        ) {
+            showLockScreen(decision)
+            return
+        }
         showLockScreen(decision)
         // El objetivo es el propio paquete cuando se bloquea la app entera, sea cual sea el motivo (también por límite).
         if (browsers.isBrowser(packageName) && decision.target != packageName) {
             closeBrowserTab(packageName)
         } else {
             performGlobalAction(GLOBAL_ACTION_HOME)
+            pauseMedia(packageName)
+            // Hay apps que reanudan al pasar a segundo plano: se pide otra vez un momento después.
+            handler.postDelayed({ pauseMedia(packageName) }, MEDIA_RETRY_MS)
         }
         if (settings.foldFloating.value) handler.postDelayed({ closeFloatingWindow(packageName) }, FLOATING_CLOSE_DELAY_MS)
+    }
+
+    /**
+     * A8: pausa lo que suene o se vea en la app bloqueada, solo en sus propias sesiones (nunca una tecla multimedia, que pararía a otra).
+     * Sin el acceso a notificaciones el sistema lo niega y no se hace nada.
+     * shortcut: solo al bloquearla en pantalla; lo que ya suena en segundo plano cuando empieza un bloqueo sigue, vigilar las sesiones si molesta.
+     */
+    private fun pauseMedia(packageName: String) {
+        runCatching {
+            getSystemService(MediaSessionManager::class.java)
+                ?.getActiveSessions(ComponentName(this, FocusNotificationListener::class.java))
+                ?.filter { it.packageName == packageName }
+                ?.forEach { it.transportControls.pause() }
+        }
     }
 
     /** Atrás tres veces separadas 500 ms; si la web sigue bloqueada a los 5 s, al inicio. */
@@ -715,7 +847,8 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
     }
 
     /**
-     * Atrás hasta que la página ya no esté bloqueada; si no basta, una página en blanco; y si tampoco, al inicio.
+     * Atrás hasta que la página ya no esté bloqueada; si no basta, la dirección elegida o una página en blanco (en blanco si la elegida
+     * tampoco vale); y si ni así, al inicio.
      * Sin esto «Volver» devolvía al navegador a la misma web, que se bloqueaba otra vez, y no se podía usar el navegador.
      */
     private fun leaveBlockedPage(packageName: String) {
@@ -729,7 +862,7 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
                         performGlobalAction(GLOBAL_ACTION_BACK)
                         handler.postDelayed(this, BACK_INTERVAL_MS)
                     }
-                    attempt == BACK_PRESSES + 1 && openBlankPage(packageName) -> handler.postDelayed(this, BLANK_WAIT_MS)
+                    attempt <= BACK_PRESSES + 2 && openBlankPage(packageName) -> handler.postDelayed(this, BLANK_WAIT_MS)
                     else -> performGlobalAction(GLOBAL_ACTION_HOME)
                 }
             }
@@ -743,12 +876,29 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
         return decide(state) is BlockDecision.Block || (state.isBrowser && flagsClosed(packageName) && BrowserFlags.isFlagsPage(state.url))
     }
 
-    /** Escribe `about:blank` en la barra de direcciones y la envía. Devuelve si se pudo (la tecla Intro sin teclado exige Android 11). */
+    /** Saca al navegador de la página: abre una en blanco o la dirección elegida (B3). Recién usada la elegida, solo en blanco. */
     private fun openBlankPage(packageName: String): Boolean {
+        val address = if (RedirectAddress.justSent(msSinceRedirect(packageName))) RedirectAddress.BLANK else redirectAddress(packageName)
+        if (!typeAddress(packageName, address)) return false
+        if (address != RedirectAddress.BLANK) redirected = packageName to SystemClock.elapsedRealtime()
+        return true
+    }
+
+    private fun msSinceRedirect(packageName: String): Long? =
+        redirected?.takeIf { it.first == packageName }?.let { SystemClock.elapsedRealtime() - it.second }
+
+    /** La dirección elegida solo vale si ahora mismo no es adulta ni se bloquearía; si no, la página en blanco. */
+    private fun redirectAddress(packageName: String): String =
+        RedirectAddress.effective(settings.redirectAddress.value, adultFilter.filter.value, profiles, categories) {
+            decideProfiles(stateOf(packageName).copy(url = it), clock.now()) is BlockDecision.Block
+        }
+
+    /** Escribe [address] en la barra de direcciones y la envía. Devuelve si se pudo (la tecla Intro sin teclado exige Android 11). */
+    private fun typeAddress(packageName: String, address: String): Boolean {
         val bar = addressBarNode(packageName) ?: return false
         if (!bar.isEditable) return false
         bar.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        val text = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "about:blank") }
+        val text = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, address) }
         if (!bar.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text)) return false
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && bar.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
     }
@@ -820,8 +970,9 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
     private fun record(decision: BlockDecision.Block) {
         val event = BlockEvent(clock.now(), decision.profileId, decision.reason, decision.target)
         val partnerEvent = PartnerEvents.classify(decision.reason, decision.target)
-        CoroutineScope(Dispatchers.IO).launch {
-            blockLog.record(event)
+        ioScope.launch {
+            // Que no se pueda apuntar el bloqueo no deja al compañero sin su aviso.
+            runCatching { blockLog.record(event) }.onFailure { Faults.record(SOURCE_FAULTS, "no se pudo apuntar un bloqueo", it) }
             partnerEvent?.takeIf { it != PartnerEventType.BLOCKED || partnerAllowsBlock(decision) }?.let { partnerEvents.record(it, decision.target) }
         }
     }
@@ -863,18 +1014,24 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
             lastBeatMs = nowMs
             health.beat(now)
         }
+        // El bloqueo pregunta por su cuenta; esto repasa de vez en cuando quién dejó de ser intocable.
+        val uptimeMs = SystemClock.elapsedRealtime()
+        if (uptimeMs - lastRolesRefreshMs >= ROLES_REFRESH_MS) {
+            lastRolesRefreshMs = uptimeMs
+            refreshNeverBlock()
+        }
         val state = currentState
         val localNow = clock.localAt(now)
         val context = lazy { currentDeviceContext() }
         val interactive = power.isInteractive
         for (profile in profiles) {
             val limit = profile.limit ?: continue
-            val inUse = interactive && state != null && UsageTargets.counts(profile, state, neverBlock, categories, localNow, now, { context.value })
+            val inUse = interactive && state != null && UsageTargets.counts(profile, state, neverBlock + ignoredApps(), categories, localNow, now, { context.value })
             val periodStartMs = Periods.startMs(limit.period, localNow, settings.dayStartMinute.value)
             if (limit.scope == LimitScope.PER_TARGET) {
-                tickTargets(profile.id, if (inUse && state != null) ProfileTargets.counterOf(profile, state, categories) else null, nowMs, periodStartMs)
+                tickTargets(profile.id, if (inUse && state != null) ProfileTargets.counterOf(profile, state, categories) else null, nowMs, periodStartMs, limit.period)
             } else {
-                usage[profile.id] = UsageAccumulator.tick(usage[profile.id] ?: ProfileUsage(), nowMs, inUse, periodStartMs)
+                usage[profile.id] = UsageAccumulator.tick(usage[profile.id] ?: ProfileUsage(), nowMs, inUse, periodStartMs, limit.period)
             }
         }
         updateLimitStatus(state, interactive, now, localNow, nowMs) { context.value }
@@ -901,6 +1058,7 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
             lastPurgeMs = nowMs
             installTimes.clear()
             webViewChecks.clear()
+            webBrowserChecks.clear()
             announceFinishedQuickBlocks(repository.purgeExpired(now))
             blockLog.prune(now.minusSeconds(RETENTION_DAYS * 86_400L))
             runCatching { notificationLog.prune(nowMs) }
@@ -912,18 +1070,54 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
         }
         if (nowMs - lastSaveMs >= SAVE_INTERVAL_MS) {
             lastSaveMs = nowMs
+            if (!usageLoaded) loadUsage()
             saveUsage()
         }
     }
 
+    /** Mientras sea false, lo que hay en memoria no incluye lo guardado y no se puede escribir encima. */
+    private var usageLoaded = false
+
+    /** Lee el uso guardado y lo junta con lo contado mientras no se pudo leer. */
+    private suspend fun loadUsage() {
+        try {
+            val stored = usageRepository.loadAll()
+            val storedTargets = usageRepository.loadTargets()
+            val periods = profiles.mapNotNull { profile -> profile.limit?.let { profile.id to it.period } }.toMap()
+            val nowMs = clock.nowMs()
+            stored.forEach { (id, saved) ->
+                val live = usage[id]
+                val period = periods[id]
+                usage[id] = if (live == null || period == null) saved else UsageAccumulator.merge(saved, live, nowMs, period)
+            }
+            storedTargets.forEach { (key, saved) ->
+                val live = targetUsage[key]
+                val period = periods[key.profileId]
+                targetUsage[key] = if (live == null || period == null) saved else UsageAccumulator.merge(saved, live, nowMs, period)
+            }
+            usageLoaded = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Faults.record(SOURCE_FAULTS, "no se pudo leer el uso guardado", e)
+        }
+    }
+
+    /** El uso de los perfiles que siguen existiendo; vacío hasta haber leído el guardado, para no pisarlo. */
+    private fun usageToSave(): Pair<Map<Long, ProfileUsage>, Map<UsageKey, ProfileUsage>> {
+        if (!usageLoaded) return emptyMap<Long, ProfileUsage>() to emptyMap()
+        val ids = profiles.mapTo(mutableSetOf()) { it.id }
+        return usage.filterKeys { it in ids }.toMap() to targetUsage.filterKeys { it.profileId in ids }.toMap()
+    }
+
     /** Suma un segundo al contador de [counter] y deja de contar los demás del perfil (así una vuelta a ellos cuenta como apertura). */
-    private fun tickTargets(profileId: Long, counter: String?, nowMs: Long, periodStartMs: Long) {
+    private fun tickTargets(profileId: Long, counter: String?, nowMs: Long, periodStartMs: Long, period: LimitPeriod) {
         for (key in targetUsage.keys.filter { it.profileId == profileId && it.target != counter }) {
-            targetUsage[key] = UsageAccumulator.tick(targetUsage.getValue(key), nowMs, false, periodStartMs)
+            targetUsage[key] = UsageAccumulator.tick(targetUsage.getValue(key), nowMs, false, periodStartMs, period)
         }
         if (counter == null) return
         val key = UsageKey(profileId, counter)
-        targetUsage[key] = UsageAccumulator.tick(targetUsage[key] ?: ProfileUsage(), nowMs, true, periodStartMs)
+        targetUsage[key] = UsageAccumulator.tick(targetUsage[key] ?: ProfileUsage(), nowMs, true, periodStartMs, period)
     }
 
     /**
@@ -943,7 +1137,7 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
         val dayStart = settings.dayStartMinute.value
         val closest = profiles.mapNotNull { profile ->
             val limit = profile.limit ?: return@mapNotNull null
-            if (!UsageTargets.counts(profile, state!!, neverBlock, categories, localNow, now, context)) return@mapNotNull null
+            if (!UsageTargets.counts(profile, state!!, neverBlock + ignoredApps(), categories, localNow, now, context)) return@mapNotNull null
             val counter = ProfileTargets.counterOf(profile, state, categories)
             val used = if (limit.scope == LimitScope.PER_TARGET) counter?.let { targetUsage[UsageKey(profile.id, it)] } else usage[profile.id]
             Triple(profile, counter ?: state.packageName, LimitStatus.of(limit, used, nowMs, localNow, dayStart))
@@ -1105,9 +1299,7 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
     }
 
     private suspend fun saveUsage() {
-        val ids = profiles.mapTo(mutableSetOf()) { it.id }
-        val snapshot = usage.filterKeys { it in ids }.toMap()
-        val targetSnapshot = targetUsage.filterKeys { it.profileId in ids }.toMap()
+        val (snapshot, targetSnapshot) = usageToSave()
         val webs = webCounter.drain()
         val protectedByDay = protectedTime.drain()
         val today = clock.localAt(clock.now()).toLocalDate()
@@ -1148,10 +1340,10 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
      * incógnito contado de más es inocuo, pero contar una pestaña de incógnito como normal guardaría su dominio.
      */
     private fun isIncognito(packageName: String, nowMs: Long): Boolean? {
-        val viewId = browsers.incognitoViewId(packageName) ?: return false
+        val viewIds = browsers.incognitoViewIds(packageName).ifEmpty { return false }
         if (incognitoSeen?.let { (pkg, at) -> pkg == packageName && nowMs - at < INCOGNITO_CHECK_MS } == true) return true
         val root = rootInActiveWindow ?: return null
-        val found = root.findAccessibilityNodeInfosByViewId(viewId).isNotEmpty()
+        val found = viewIds.any { root.findAccessibilityNodeInfosByViewId(it).isNotEmpty() }
         incognitoSeen = if (found) packageName to nowMs else null
         return found
     }
@@ -1218,6 +1410,8 @@ class FocusAccessibilityService : AccessibilityService(), KoinComponent {
         const val HOME_FALLBACK_MS = 5_000L
         const val OVERLAY_SAFETY_MS = 10 * 60 * 1000L
         const val BLANK_WAIT_MS = 800L
+        const val MEDIA_RETRY_MS = 600L
+        const val ROLES_REFRESH_MS = 10_000L
         /** Cuántas coincidencias del filtro adulto enseña la pantalla de bloqueo. */
         const val ADULT_DETAIL_WORDS = 4
 

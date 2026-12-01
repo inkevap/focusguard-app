@@ -1,6 +1,7 @@
 package com.focusguard.data
 
 import android.content.Context
+import com.focusguard.decision.UnlockPattern
 import com.focusguard.model.ExitMethod
 import com.focusguard.model.ExitRequest
 import com.focusguard.model.ScheduleInterval
@@ -18,7 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Configuración del modo estricto, solicitud de salida en curso y PIN (con sal y hash). */
+/** Configuración del modo estricto, solicitud de salida en curso, PIN y patrón de entrada (con sal y hash). */
 class StrictRepository(context: Context) {
 
     private val prefs = context.getSharedPreferences("strict", Context.MODE_PRIVATE)
@@ -68,6 +69,32 @@ class StrictRepository(context: Context) {
         return MessageDigest.isEqual(expected.toByteArray(), actual.toByteArray())
     }
 
+    /** Patrón para entrar en la app (H9). Solo abre la entrada: nunca cuenta como el PIN del modo estricto ni de un candado. */
+    // shortcut: ni el PIN ni el patrón tienen límite de intentos (el PIN nunca lo tuvo); añadir una espera creciente común a los dos.
+    val hasPattern: Boolean get() = prefs.contains(KEY_PATTERN_HASH)
+
+    fun setPattern(dots: List<Int>): Boolean {
+        if (!UnlockPattern.isValid(dots)) return false
+        val salt = ByteArray(16).also(SecureRandom()::nextBytes)
+        prefs.edit()
+            .putString(KEY_PATTERN_SALT, Base64.getEncoder().encodeToString(salt))
+            .putString(KEY_PATTERN_HASH, hash(UnlockPattern.encode(dots), salt))
+            .apply()
+        return true
+    }
+
+    fun verifyPattern(dots: List<Int>): Boolean {
+        val saltText = prefs.getString(KEY_PATTERN_SALT, null) ?: return false
+        val expected = prefs.getString(KEY_PATTERN_HASH, null) ?: return false
+        val actual = hash(UnlockPattern.encode(dots), Base64.getDecoder().decode(saltText))
+        return MessageDigest.isEqual(expected.toByteArray(), actual.toByteArray())
+    }
+
+    fun clearPattern() = prefs.edit().remove(KEY_PATTERN_HASH).remove(KEY_PATTERN_SALT).apply()
+
+    /** Solo para la recuperación, cuando nada depende ya del PIN ([com.focusguard.decision.PinRecovery]). */
+    fun clearPin() = prefs.edit().remove(KEY_PIN_HASH).remove(KEY_PIN_SALT).apply()
+
     private fun hash(pin: String, salt: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(salt)
@@ -85,6 +112,8 @@ class StrictRepository(context: Context) {
         private const val KEY_REQUEST = "request"
         private const val KEY_PIN_HASH = "pin_hash"
         private const val KEY_PIN_SALT = "pin_salt"
+        private const val KEY_PATTERN_HASH = "pattern_hash"
+        private const val KEY_PATTERN_SALT = "pattern_salt"
 
         fun isValidPin(pin: String) = pin.length in 4..8 && pin.all(Char::isDigit)
 

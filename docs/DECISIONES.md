@@ -295,3 +295,28 @@ Registro de decisiones del proyecto. Añade una entrada por cada una: fecha, dec
 - **Arreglo**: cada paquete guarda todos sus identificadores y se prueban en orden. Las filas de Compose (`detectionMethod`) se saltan, porque no son ids de vista.
 - **Aviso de Chrome**: en las páginas sin cifrar, la barra se lee como «dirección. La conexión no es segura». `UrlNormalizer.addressText` lo quita si la primera palabra parece una dirección.
 
+## Auditoría y funciones pendientes (2026-11-30)
+
+### Arreglos de la auditoría
+- **Archivos personales**: las plantillas y perfiles personales solo entran en el APK con `-Ppersonal`. Por qué: el APK público se reparte y no debe llevar datos de nadie.
+- **Segundo compañero**: con uno aceptado, invitar a otro necesita que el actual lo apruebe; sin ninguno aceptado solo cabe una invitación pendiente. Por qué: si no, uno mismo se ponía un segundo compañero que aprobara todo.
+- **Cupo de solicitudes**: 5 por usuario cada 24 h (pedido del usuario); solo cuentan las que llegan a crearse.
+- **Cambio de zona horaria**: en límites diarios y semanales, dos inicios de periodo separados hasta 14 h son el mismo periodo, y cruzar la medianoche al cambiar de zona conserva el uso hasta que pase casi un periodo entero de tiempo real (`Periods.carriedStart`).
+- **Compañero puesto después**: las solicitudes antiguas con un método más flojo se vuelven a pedir al compañero (`PartnerRouting`).
+- **Servidor**: el cupo estricto de inicio de sesión y de restablecer contraseña es por correo e IP, con un techo por correo; la cola de correo insiste unas 24 h; en el puerto 587 se exige TLS; cada compañero recibe una sola vez los totales de DNS y de impulsos.
+
+### Funciones que la ayuda prometía
+- **Pausar multimedia (A8)**: sin interruptor; solo las sesiones del paquete que se bloquea en pantalla, nunca una tecla multimedia global.
+- **Apps nuevas en un perfil (A10)**: pertenece lo instalado después de encender la opción (Android 8+ no avisa por manifiesto de las instalaciones); solo en perfiles de bloquear; importar una copia reinicia la fecha.
+- **Apps ignoradas (A14)**: ningún perfil las bloquea. Si escapan también de Ayúdame y Dormir lo elige el usuario (decisión del usuario, 2026-11-30; encendido de serie, como dice el catálogo): apagar es libre, encender pasa por lo mismo que añadir una app. Siguen el filtro adulto, las apps nuevas y el navegador integrado. No se añaden con pánico, Dormir ni un candado activos.
+- **Intocables**: lanzador, teclado y marcador se vuelven a preguntar antes de bloquear. Un lanzador instalado por el usuario que no sea el elegido ya no queda exento.
+- **Redirección (B3)**: sin aprobación ni acción 15 de la tabla, porque la dirección se valida al guardar y al usar; si acaba bloqueada, `about:blank`.
+- **Navegadores ilegibles (B5)** y **búsqueda segura sin VPN (B9)**: apagados de serie; apagarlos o añadir excepciones debilita. B9 prueba dos veces por búsqueda para no entrar en bucle. Códigos nuevos: 12 (B9) y 2037 a 2039 (B5, A10, A14).
+- **Ajustes globales nuevos**: no viajan en las copias de seguridad.
+- **Importar listas (B7)**: 256 KB y 1000 entradas; un dominio es web; con ruta o sin punto es regla «contiene»; se rechaza lo que ya cubre el filtro adulto.
+- **Duplicar horario (E13)**: copia apagada y sin candado. **Candado hasta una hora (E15)**: máximo 24 h, sin salida anticipada, con la hora de confianza.
+- **Tablas descargadas**: solo añaden sobre las del APK; un documento vacío o mal formado se ignora; una regla con el identificador de una sección incluida solo vale para las apps de esa sección; los navegadores nuevos requieren actualizar la app.
+- **Patrón**: mínimo 4 puntos; nunca vale como PIN estricto. Ni el PIN ni el patrón tienen límite de intentos (pendiente).
+- **Código al correo (H9, H11)**: abre la entrada; PIN o patrón nuevo solo sin modo estricto ni candado; vale igual con el modo parental (decisión del usuario, 2026-11-30; riesgo aceptado: quien lea el correo de la cuenta puede entrar, y los cambios que debilitan siguen pidiendo al compañero); PIN y patrón sin límite de intentos (decisión del usuario, 2026-11-30); el código caduca al salir de la app; el compañero recibe el aviso `pin_recovery` (desplegar el servidor antes que la app).
+- **Identificador del dispositivo**: se conserva al cerrar sesión para la misma cuenta, así no quedan dispositivos fantasma que avisen para siempre.
+- **No se construyen**: el bloqueo de la búsqueda de Telegram (faltan identificadores verificados en un teléfono) y el temporizador de la pantalla de bloqueo (lo sustituyó Dormir). La ayuda ya no los promete.

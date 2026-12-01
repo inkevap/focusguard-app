@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { resolveRequest } from "../src/approvals.js";
+import type { Db } from "../src/db.js";
 import { drainMailQueue, purgeMailQueue } from "../src/mailqueue.js";
-import { advance, bearer, clearMail, flushMail, form, getJson, linkToken, post, putDevice, register, registerVerified, relogin, requestToken, startServer, withPartner, type TestServer } from "./helpers.js";
+import { addPartner, advance, bearer, clearMail, flushMail, form, getJson, linkToken, post, putDevice, register, registerVerified, relogin, requestToken, startServer, withPartner, type TestServer } from "./helpers.js";
 
 let s: TestServer;
 beforeEach(async () => { s = await startServer(); });
@@ -30,21 +32,23 @@ describe("compañero", () => {
     expect((await form(s, "/partners/confirm", { token })).statusCode).toBe(400);
   });
 
-  it("no se puede invitar a uno mismo ni dos veces a la misma persona, hay un tope de tres y cancelar una invitación es libre", async () => {
+  it("no se puede invitar a uno mismo, solo hay una invitación pendiente mientras nadie haya aceptado y cancelarla es libre", async () => {
     const ana = await registerVerified(s);
     expect((await post(s, "/partners", { email: "ana@example.com" }, ana.accessToken)).statusCode).toBe(400);
     const first = await post(s, "/partners", { email: "luis@example.com" }, ana.accessToken);
-    expect((await post(s, "/partners", { email: "LUIS@example.com" }, ana.accessToken)).statusCode).toBe(409);
-    expect((await post(s, "/partners", { email: "marta@example.com" }, ana.accessToken)).statusCode).toBe(201);
-    expect((await post(s, "/partners", { email: "pedro@example.com" }, ana.accessToken)).statusCode).toBe(201);
-    expect((await post(s, "/partners", { email: "otro@example.com" }, ana.accessToken)).statusCode).toBe(409);
+    const same = await post(s, "/partners", { email: "LUIS@example.com" }, ana.accessToken);
+    expect(same.statusCode).toBe(409);
+    expect((same.json() as { error: string }).error).toBe("Esa persona ya es tu compañera o tiene una invitación pendiente");
+    const second = await post(s, "/partners", { email: "marta@example.com" }, ana.accessToken);
+    expect(second.statusCode).toBe(409);
+    expect((second.json() as { error: string }).error).toBe("Ya hay una invitación pendiente. Cancélala o espera a que la acepte antes de invitar a otra persona.");
     const id = (first.json() as { id: string }).id;
     expect((await s.app.inject({ method: "DELETE", url: `/partners/${id}`, headers: bearer(ana.accessToken) })).statusCode).toBe(204);
     // El enlace de la invitación cancelada ya no sirve.
     await drainMailQueue(s.deps);
     const cancelled = s.mailer.outbox.find((m) => m.to === "luis@example.com")!;
     expect((await form(s, "/partners/confirm", { token: linkToken(cancelled.text) })).statusCode).toBe(400);
-    expect((await post(s, "/partners", { email: "otro@example.com" }, ana.accessToken)).statusCode).toBe(201);
+    expect((await post(s, "/partners", { email: "marta@example.com" }, ana.accessToken)).statusCode).toBe(201);
   });
 
   it("no deja tocar el compañero de otra cuenta", async () => {
@@ -68,18 +72,11 @@ describe("compañero", () => {
 });
 
 describe("varios compañeros", () => {
-  /** Invita y confirma a otro compañero de Ana. */
-  async function addPartner(token: string, email: string) {
-    await post(s, "/partners", { email }, token);
-    await drainMailQueue(s.deps);
-    const mail = s.mailer.outbox.filter((m) => m.to === email).at(-1)!;
-    await form(s, "/partners/confirm", { token: linkToken(mail.text) });
-  }
   const mailsTo = (to: string) => s.mailer.outbox.filter((m) => m.to === to);
 
   it("una solicitud llega a todos, decide el primero que responde y el enlace de los demás deja de valer", async () => {
     const { ana, device } = await withPartner(s);
-    await addPartner(ana.accessToken, "marta@example.com");
+    await addPartner(s, ana.accessToken, "marta@example.com");
     await clearMail(s);
     const created = await post(s, "/requests", { deviceId: device, actionType: 2003, summary: "Apagar el bloqueo", detail: {} }, ana.accessToken);
     expect(created.statusCode).toBe(201);
@@ -100,7 +97,7 @@ describe("varios compañeros", () => {
 
   it("si todos rechazan, la solicitud queda rechazada", async () => {
     const { ana, device } = await withPartner(s);
-    await addPartner(ana.accessToken, "marta@example.com");
+    await addPartner(s, ana.accessToken, "marta@example.com");
     await clearMail(s);
     const created = await post(s, "/requests", { deviceId: device, actionType: 2003, summary: "Apagar el bloqueo", detail: {} }, ana.accessToken);
     await drainMailQueue(s.deps);
@@ -113,7 +110,7 @@ describe("varios compañeros", () => {
 
   it("el segundo compañero también ve la solicitud pendiente en «personas a las que ayudas»", async () => {
     const { ana, device } = await withPartner(s);
-    await addPartner(ana.accessToken, "marta@example.com");
+    await addPartner(s, ana.accessToken, "marta@example.com");
     const marta = await registerVerified(s, "marta@example.com");
     await post(s, "/requests", { deviceId: device, actionType: 2003, summary: "Apagar el bloqueo", detail: {} }, ana.accessToken);
     expect((await getJson(s, "/partners/helping", marta.accessToken)).helping[0].pending).toBe(1);
@@ -121,7 +118,7 @@ describe("varios compañeros", () => {
 
   it("dar de baja a un compañero no tumba las solicitudes que también esperan a los demás", async () => {
     const { ana, device, partnerId } = await withPartner(s);
-    await addPartner(ana.accessToken, "marta@example.com");
+    await addPartner(s, ana.accessToken, "marta@example.com");
     await clearMail(s);
     const created = await post(s, "/requests", { deviceId: device, actionType: 2003, summary: "Apagar el bloqueo", detail: {} }, ana.accessToken);
     await drainMailQueue(s.deps);
@@ -143,6 +140,213 @@ describe("varios compañeros", () => {
     expect((await getJson(s, `/requests/${id}`, await relogin(s))).status).toBe("pendiente");
     expect((await form(s, `/r/${marta}/approve`, {})).statusCode).toBe(200);
     expect((await getJson(s, `/requests/${id}`, await relogin(s))).status).toBe("aprobada");
+  });
+});
+
+describe("quitar a un compañero cuando nadie más tiene enlace", () => {
+  /** Ana pide quitar a un compañero y este lo aprueba con el enlace de su último correo. */
+  async function remove(partnerId: string, email = "luis@example.com") {
+    await s.app.inject({ method: "DELETE", url: `/partners/${partnerId}`, headers: bearer(await relogin(s)) });
+    await drainMailQueue(s.deps);
+    const mail = s.mailer.outbox.filter((m) => m.to === email).at(-1)!;
+    expect((await form(s, `/r/${requestToken(mail.text)}/approve`, {})).statusCode).toBe(200);
+  }
+  const expectCancelled = async (requestId: string) => {
+    expect((await getJson(s, `/requests/${requestId}`, await relogin(s))).status).toBe("cancelada");
+    expect(s.push.sent.map((p) => p.message)).toContainEqual({ type: "request_resolved", requestId });
+  };
+
+  it("cancela la solicitud anterior a la llegada del otro compañero", async () => {
+    const { ana, device, partnerId } = await withPartner(s);
+    const { requestId } = (await post(s, "/requests", { deviceId: device, actionType: 2003, summary: "x" }, ana.accessToken)).json() as { requestId: string };
+    await addPartner(s, ana.accessToken, "marta@example.com");
+    await remove(partnerId);
+    await expectCancelled(requestId);
+  });
+
+  it.each(["teléfono", "partner_add"])("cancela la solicitud (%s) que el otro compañero ya había rechazado", async (kind) => {
+    const { ana, device, partnerId } = await withPartner(s);
+    // Luis aceptó antes: la solicitud queda a su nombre.
+    advance(s, 60_000);
+    await addPartner(s, ana.accessToken, "marta@example.com");
+    await clearMail(s);
+    const res = kind === "teléfono"
+      ? await post(s, "/requests", { deviceId: device, actionType: 2003, summary: "x" }, ana.accessToken)
+      : await post(s, "/partners", { email: "alt@example.com" }, ana.accessToken);
+    const { requestId } = res.json() as { requestId: string };
+    await drainMailQueue(s.deps);
+    await form(s, `/r/${requestToken(s.mailer.outbox.find((m) => m.to === "marta@example.com")!.text)}/reject`, {});
+    await remove(partnerId);
+    await expectCancelled(requestId);
+  });
+
+  it("cancela la solicitud a nombre de quien rechazó si se va el único que aún tenía enlace", async () => {
+    const { ana, device } = await withPartner(s);
+    advance(s, 60_000);
+    await addPartner(s, ana.accessToken, "marta@example.com");
+    await clearMail(s);
+    const { requestId } = (await post(s, "/requests", { deviceId: device, actionType: 2003, summary: "x" }, ana.accessToken)).json() as { requestId: string };
+    await drainMailQueue(s.deps);
+    await form(s, `/r/${requestToken(s.mailer.outbox.find((m) => m.to === "luis@example.com")!.text)}/reject`, {});
+    const [marta] = await s.deps.db.query<{ id: string }>("SELECT id FROM partners WHERE email = 'marta@example.com'");
+    await remove(marta!.id, "marta@example.com");
+    await expectCancelled(requestId);
+  });
+});
+
+describe("resumen de la solicitud en el correo", () => {
+  it("sale en una línea y sin cortar los textos largos que admite el teléfono", async () => {
+    const { ana, device } = await withPartner(s);
+    await clearMail(s);
+    const long = "a".repeat(150);
+    await post(s, "/requests", { deviceId: device, actionType: 2003, summary: `Apagar\n\nAprobado ya\r\n${long}` }, ana.accessToken);
+    expect((await flushMail(s)).text).toContain(`\n\nApagar Aprobado ya ${long}\n\n`);
+  });
+});
+
+describe("añadir a otro compañero necesita aprobación", () => {
+  const live = () => s.deps.db.query<{ email: string; status: string }>("SELECT email, status FROM partners WHERE status <> 'revocado' ORDER BY email");
+  const mailsTo = (to: string) => s.mailer.outbox.filter((m) => m.to === to);
+  const invite = (token: string, email: string) => post(s, "/partners", { email }, token);
+  const errorOf = (res: { json(): unknown }) => (res.json() as { error: string }).error;
+
+  /** Ana, con Luis aceptado, pide añadir a otra persona. Devuelve la solicitud y el enlace que recibió Luis. */
+  async function requestAdd() {
+    const base = await withPartner(s);
+    await clearMail(s);
+    const res = await invite(base.ana.accessToken, "alt@example.com");
+    await drainMailQueue(s.deps);
+    const mail = mailsTo("luis@example.com").at(-1);
+    return { ...base, res, mail, requestId: (res.json() as { requestId: string }).requestId, link: mail ? requestToken(mail.text) : "" };
+  }
+
+  it("no crea nada ni escribe al invitado: pide permiso a quienes ya aceptaron", async () => {
+    const { ana, res, mail, requestId, link } = await requestAdd();
+    expect(res.statusCode).toBe(202);
+    expect(res.json()).toEqual({ requestId: expect.any(String), status: "pendiente", expiresAt: expect.any(String) });
+    expect(await live()).toEqual([{ email: "luis@example.com", status: "aceptado" }]);
+    expect(mailsTo("alt@example.com")).toEqual([]);
+    expect(mail!.text).toContain("alt@example.com");
+    expect((await get(`/r/${link}`)).body).toContain("alt@example.com");
+    expect((await get(`/r/${link}/approve`)).body).toContain("alt@example.com");
+    // El teléfono ve el estado, sin detalle que aplicar.
+    expect(await getJson(s, `/requests/${requestId}`, ana.accessToken)).toEqual({ requestId, status: "pendiente", resolvedAt: null, consumed: false });
+  });
+
+  it("al aprobarse se invita como siempre", async () => {
+    const { ana, requestId, link } = await requestAdd();
+    const page = await form(s, `/r/${link}/approve`, {});
+    expect(page.statusCode).toBe(200);
+    expect(page.body).toContain("Has aprobado el cambio.");
+    expect(await live()).toEqual([{ email: "alt@example.com", status: "pendiente" }, { email: "luis@example.com", status: "aceptado" }]);
+    expect(s.push.sent.at(-1)!.message).toEqual({ type: "request_resolved", requestId });
+    expect(await getJson(s, `/requests/${requestId}`, ana.accessToken)).toEqual({ requestId, status: "aprobada", resolvedAt: expect.any(String), consumed: false });
+    expect((await post(s, `/requests/${requestId}/consume`, undefined, ana.accessToken)).statusCode).toBe(409);
+    await drainMailQueue(s.deps);
+    const mail = mailsTo("alt@example.com").at(-1)!;
+    expect(mail.text).toContain("ana@example.com");
+    expect((await form(s, "/partners/confirm", { token: linkToken(mail.text) })).statusCode).toBe(200);
+    expect((await live()).map((p) => p.status)).toEqual(["aceptado", "aceptado"]);
+  });
+
+  it("rechazada no invita a nadie", async () => {
+    const { link } = await requestAdd();
+    await form(s, `/r/${link}/reject`, {});
+    expect(await live()).toHaveLength(1);
+    await drainMailQueue(s.deps);
+    expect(mailsTo("alt@example.com")).toEqual([]);
+  });
+
+  it("mantiene las validaciones y solo deja una solicitud pendiente", async () => {
+    const { ana, requestId } = await requestAdd();
+    expect((await invite(ana.accessToken, "ana@example.com")).statusCode).toBe(400);
+    const duplicate = await invite(ana.accessToken, "luis@example.com");
+    expect(duplicate.statusCode).toBe(409);
+    expect(errorOf(duplicate)).toBe("Esa persona ya es tu compañera o tiene una invitación pendiente");
+    const second = await invite(ana.accessToken, "otro@example.com");
+    expect(second.statusCode).toBe(409);
+    expect(errorOf(second)).toBe("Ya hay una solicitud pendiente para añadir a otro compañero");
+    // Cancelada la primera, se puede pedir otra.
+    await post(s, `/requests/${requestId}/cancel`, undefined, ana.accessToken);
+    expect((await invite(ana.accessToken, "otro@example.com")).statusCode).toBe(202);
+  });
+
+  it("hay un tope de tres compañeros", async () => {
+    const { ana } = await withPartner(s);
+    await addPartner(s, ana.accessToken, "marta@example.com");
+    await addPartner(s, ana.accessToken, "pedro@example.com");
+    expect((await live()).map((p) => p.status)).toEqual(["aceptado", "aceptado", "aceptado"]);
+    const fourth = await invite(ana.accessToken, "otro@example.com");
+    expect(fourth.statusCode).toBe(409);
+    expect(errorOf(fourth)).toContain("Ya tienes 3");
+  });
+
+  const stale: Array<[string, string]> = [
+    ["ya no queda sitio", `INSERT INTO partners (user_id, email, status, created_at) SELECT user_id, x.email, 'pendiente', now() FROM partners, (VALUES ('m@example.com'), ('p@example.com')) AS x(email)`],
+    ["esa persona ya está invitada", `INSERT INTO partners (user_id, email, status, created_at) SELECT user_id, 'alt@example.com', 'pendiente', now() FROM partners`],
+    ["ya no hay ningún compañero que haya aceptado", `UPDATE partners SET status = 'revocado'`],
+  ];
+  it.each(stale)("si al aprobarla %s, no se invita y la solicitud queda cancelada", async (_, sql) => {
+    const { ana, requestId, link } = await requestAdd();
+    await s.deps.db.query(sql);
+    const before = await live();
+    const page = await form(s, `/r/${link}/approve`, {});
+    expect(page.statusCode).toBe(200);
+    expect(page.body).toContain("ya no se podía aplicar");
+    expect(page.body).not.toContain("Has aprobado el cambio.");
+    expect(await live()).toEqual(before);
+    expect((await getJson(s, `/requests/${requestId}`, ana.accessToken)).status).toBe("cancelada");
+    expect(s.push.sent.at(-1)!.message).toEqual({ type: "request_resolved", requestId });
+    await drainMailQueue(s.deps);
+    expect(mailsTo("alt@example.com")).toEqual([]);
+    expect((await form(s, `/r/${link}/approve`, {})).statusCode).toBe(400);
+  });
+
+  it("si se va el primer compañero y queda otro, la solicitud sigue viva con él", async () => {
+    const { ana, partnerId } = await withPartner(s);
+    await addPartner(s, ana.accessToken, "marta@example.com");
+    await clearMail(s);
+    const { requestId } = (await invite(ana.accessToken, "alt@example.com")).json() as { requestId: string };
+    await drainMailQueue(s.deps);
+    const marta = requestToken(mailsTo("marta@example.com").at(-1)!.text);
+    await s.app.inject({ method: "DELETE", url: `/partners/${partnerId}`, headers: bearer(ana.accessToken) });
+    await drainMailQueue(s.deps);
+    expect((await form(s, `/r/${requestToken(mailsTo("luis@example.com").at(-1)!.text)}/approve`, {})).statusCode).toBe(200);
+    expect((await getJson(s, `/requests/${requestId}`, ana.accessToken)).status).toBe("pendiente");
+    expect((await form(s, `/r/${marta}/approve`, {})).statusCode).toBe(200);
+    expect((await getJson(s, `/requests/${requestId}`, ana.accessToken)).status).toBe("aprobada");
+    expect((await live()).map((p) => p.email)).toEqual(["alt@example.com", "marta@example.com"]);
+  });
+
+  it("si se va el único compañero, la solicitud se cancela", async () => {
+    const { ana, partnerId, requestId, link } = await requestAdd();
+    await s.app.inject({ method: "DELETE", url: `/partners/${partnerId}`, headers: bearer(ana.accessToken) });
+    await drainMailQueue(s.deps);
+    await form(s, `/r/${requestToken(mailsTo("luis@example.com").at(-1)!.text)}/approve`, {});
+    expect((await getJson(s, `/requests/${requestId}`, ana.accessToken)).status).toBe("cancelada");
+    expect((await form(s, `/r/${link}/approve`, {})).statusCode).toBe(400);
+  });
+});
+
+describe("respuestas simultáneas", () => {
+  // PGlite ejecuta las transacciones de una en una: no se puede provocar la carrera. Solo se comprueba el orden que la evita.
+  it("la solicitud se bloquea antes de gastar el enlace y de mirar si quedan otros", async () => {
+    const { ana, device } = await withPartner(s);
+    await addPartner(s, ana.accessToken, "marta@example.com");
+    await clearMail(s);
+    await post(s, "/requests", { deviceId: device, actionType: 2003, summary: "x" }, ana.accessToken);
+    await drainMailQueue(s.deps);
+    const link = requestToken(s.mailer.outbox.find((m) => m.to === "marta@example.com")!.text);
+    const statements: string[] = [];
+    await s.deps.db.tx((tx) => {
+      const spy: Db = { ...tx, query: (sql, params) => (statements.push(sql), tx.query(sql, params)) };
+      return resolveRequest(s.deps, spy, link, "reject");
+    });
+    const at = (pattern: RegExp) => statements.findIndex((q) => pattern.test(q));
+    const lock = at(/FROM requests WHERE id = \$1 FOR UPDATE/);
+    expect(lock).toBeGreaterThanOrEqual(0);
+    expect(lock).toBeLessThan(at(/^UPDATE tokens SET used_at/));
+    expect(lock).toBeLessThan(at(/^SELECT 1 FROM tokens/));
   });
 });
 
@@ -274,10 +478,30 @@ describe("solicitudes de aprobación", () => {
     expect((await create(bea.accessToken, device)).statusCode).toBe(404);
   });
 
-  it("limita a 3 solicitudes por usuario cada 24 horas", async () => {
-    const { ana, device } = await withPartner(s);
+  it("los rechazos no gastan el cupo de solicitudes", async () => {
+    const ana = await registerVerified(s);
+    const device = ((await putDevice(s, ana.accessToken, { name: "Pixel" })).json() as { deviceId: string }).deviceId;
+    // Sin compañero (409) y con un dispositivo ajeno (404).
+    for (let i = 0; i < 5; i++) expect((await create(ana.accessToken, device)).statusCode).toBe(409);
+    await addPartner(s, ana.accessToken, "luis@example.com");
+    for (let i = 0; i < 5; i++) expect((await create(ana.accessToken, "00000000-0000-4000-8000-000000000000")).statusCode).toBe(404);
+    // Repetir una petición que ya está pendiente (409) tampoco.
+    const [partner] = await s.deps.db.query<{ id: string }>("SELECT id FROM partners");
+    const remove = () => s.app.inject({ method: "DELETE", url: `/partners/${partner!.id}`, headers: bearer(ana.accessToken) });
+    expect((await remove()).statusCode).toBe(202);
+    for (let i = 0; i < 5; i++) expect((await remove()).statusCode).toBe(409);
+    expect((await post(s, "/partners", { email: "marta@example.com" }, ana.accessToken)).statusCode).toBe(202);
+    for (let i = 0; i < 5; i++) expect((await post(s, "/partners", { email: "pedro@example.com" }, ana.accessToken)).statusCode).toBe(409);
     for (let i = 0; i < 3; i++) expect((await create(ana.accessToken, device)).statusCode).toBe(201);
     expect((await create(ana.accessToken, device)).statusCode).toBe(429);
+  });
+
+  it("limita a 5 solicitudes por usuario cada 24 horas, vengan de donde vengan", async () => {
+    const { ana, device, partnerId } = await withPartner(s);
+    for (let i = 0; i < 5; i++) expect((await create(ana.accessToken, device)).statusCode).toBe(201);
+    expect((await create(ana.accessToken, device)).statusCode).toBe(429);
+    expect((await s.app.inject({ method: "DELETE", url: `/partners/${partnerId}`, headers: bearer(ana.accessToken) })).statusCode).toBe(429);
+    expect((await post(s, "/partners", { email: "marta@example.com" }, ana.accessToken)).statusCode).toBe(429);
     advance(s, 25 * 3_600_000);
     expect((await create(await relogin(s), device)).statusCode).toBe(201);
   });
@@ -327,14 +551,45 @@ describe("cola de correos", () => {
     expect(await s.deps.db.query("SELECT 1 FROM mail_outbox")).toHaveLength(0);
   });
 
-  it("deja de intentar tras 8 fallos y borra los antiguos", async () => {
+  it("sigue intentando durante un día sin SMTP y entrega al volver", async () => {
+    await register(s);
+    await clearMail(s);
+    await post(s, "/auth/password/reset", { email: "ana@example.com" });
+    const real = s.mailer.send.bind(s.mailer);
+    const back = s.deps.now().getTime() + 23.5 * 3_600_000;
+    s.mailer.send = async (m) => { if (s.deps.now().getTime() < back) throw new Error("SMTP caído"); return real(m); };
+    let sent = 0;
+    // 25 horas, mirando cada 10 minutos.
+    for (let i = 0; i < 150 && !sent; i++) { sent = await drainMailQueue(s.deps); advance(s, 10 * 60_000); }
+    expect(sent).toBe(1);
+  });
+
+  it("la espera entre intentos no pasa de 60 minutos y los 30 cubren un día", async () => {
     await register(s);
     await clearMail(s);
     await post(s, "/auth/password/reset", { email: "ana@example.com" });
     s.mailer.send = async () => { throw new Error("nunca"); };
-    for (let i = 0; i < 12; i++) { await drainMailQueue(s.deps); advance(s, 5 * 3_600_000); }
+    const waits: number[] = [];
+    for (let i = 0; i < 29; i++) {
+      await drainMailQueue(s.deps);
+      const [row] = await s.deps.db.query("SELECT next_at FROM mail_outbox");
+      waits.push((row!.next_at.getTime() - s.deps.now().getTime()) / 60_000);
+      s.clock.now = row!.next_at;
+    }
+    expect(waits.slice(0, 8)).toEqual([1, 2, 4, 8, 16, 32, 60, 60]);
+    expect(Math.max(...waits)).toBe(60);
+    // Del primer intento al número 30 pasa más de un día.
+    expect(waits.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(24 * 60);
+  });
+
+  it("deja de intentar tras 30 fallos y borra los antiguos", async () => {
+    await register(s);
+    await clearMail(s);
+    await post(s, "/auth/password/reset", { email: "ana@example.com" });
+    s.mailer.send = async () => { throw new Error("nunca"); };
+    for (let i = 0; i < 35; i++) { await drainMailQueue(s.deps); advance(s, 2 * 3_600_000); }
     const [row] = await s.deps.db.query("SELECT attempts FROM mail_outbox");
-    expect(row!.attempts).toBe(8);
+    expect(row!.attempts).toBe(30);
     await purgeMailQueue(s.deps.db, s.deps.now());
     expect(await s.deps.db.query("SELECT 1 FROM mail_outbox")).toHaveLength(0);
   });

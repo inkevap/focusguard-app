@@ -6,6 +6,9 @@ import java.time.Instant
 enum class PartnerEventType(val wire: String) {
     BLOCKED("blocked"),
     SETTINGS_ATTEMPT("settings_attempt"),
+
+    /** Olvidó el PIN o el patrón de entrada y pidió el código al correo (H11). */
+    PIN_RECOVERY("pin_recovery"),
     UNINSTALL_ATTEMPT("uninstall_attempt"),
     PROTECTION_OFF("protection_off"),
     PANIC("panic"),

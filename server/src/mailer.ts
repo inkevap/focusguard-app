@@ -13,19 +13,23 @@ export interface Mailer {
   send(mail: Mail): Promise<void>;
 }
 
+export const smtpOptions = (config: Config) => ({
+  host: config.SMTP_HOST,
+  port: config.SMTP_PORT,
+  secure: config.SMTP_PORT === 465,
+  // En el puerto de envío (587) no se manda nada sin cifrar. En otros puertos no se exige: puede haber un relé local sin TLS.
+  requireTLS: config.SMTP_PORT === 587,
+  connectionTimeout: 10_000,
+  greetingTimeout: 10_000,
+  socketTimeout: 15_000,
+  auth: config.SMTP_USER ? { user: config.SMTP_USER, pass: config.SMTP_PASSWORD } : undefined,
+});
+
 export class SmtpMailer implements Mailer {
   private readonly transport;
 
   constructor(private readonly config: Config) {
-    this.transport = nodemailer.createTransport({
-      host: config.SMTP_HOST,
-      port: config.SMTP_PORT,
-      secure: config.SMTP_PORT === 465,
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-      socketTimeout: 15_000,
-      auth: config.SMTP_USER ? { user: config.SMTP_USER, pass: config.SMTP_PASSWORD } : undefined,
-    });
+    this.transport = nodemailer.createTransport(smtpOptions(config));
   }
 
   async send(mail: Mail) {

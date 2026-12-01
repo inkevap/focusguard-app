@@ -2,11 +2,12 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { ownedDevice } from "../devices.js";
 import { HttpError, parse, schemas, type Deps } from "../http.js";
-import { clearInactive } from "../notices.js";
+import { clearInactive, tidy } from "../notices.js";
 
 const body = z.object({
   deviceId: z.string().uuid().optional(),
-  name: z.string().trim().min(1).max(80),
+  // El nombre sale en los correos al compañero: en una sola línea, como las demás etiquetas.
+  name: z.string().trim().min(1).max(80).transform((s) => tidy(s)),
   fcmToken: z.string().min(1).max(4096).nullable().optional(),
 });
 

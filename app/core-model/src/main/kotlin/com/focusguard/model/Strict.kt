@@ -153,5 +153,6 @@ data class ExitStatus(val satisfied: Boolean, val pending: List<ExitRequirement>
 /**
  * Candado de un solo perfil: mientras está puesto el perfil no se apaga, pausa, borra ni edita, aunque el modo estricto no esté activo.
  * Se quita cumpliendo [exitMethods] (todos, como en el modo estricto; «seguir horarios» no vale aquí).
+ * Con [until] (E15) no hay métodos de salida: dura hasta ese momento y no se puede quitar antes.
  */
-data class ProfileLock(val exitMethods: List<ExitMethod>)
+data class ProfileLock(val exitMethods: List<ExitMethod>, val until: Instant? = null)

@@ -11,6 +11,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focusguard.decision.EmbeddedBrowserPolicy
 import com.focusguard.decision.NewAppsPolicy
+import com.focusguard.decision.RedirectAddress
+import com.focusguard.decision.UnsupportedBrowserPolicy
 import com.focusguard.model.ApprovalMode
 import com.focusguard.model.StrictState
 import com.focusguard.ui.components.FgActionRow
@@ -44,6 +46,14 @@ data class ProtectionUiState(
     /** Hasta cuándo se puede desactivar el administrador del dispositivo (ms, hora de confianza); 0 si no hay permiso. */
     val adminGrantUntilMs: Long = 0,
     val nowMs: Long = 0,
+    /** Con el acceso a notificaciones, al bloquear una app se pausa lo que esté sonando en ella (A8). */
+    val mediaPauseGranted: Boolean = false,
+    /** Lo que se abre en el navegador al sacarlo de una web bloqueada (B3). */
+    val redirectAddress: String = RedirectAddress.BLANK,
+    val safeSearch: Boolean = false,
+    val unsupportedBrowsers: UnsupportedBrowserPolicy = UnsupportedBrowserPolicy(),
+    val ignoredApps: Set<String> = emptySet(),
+    val ignoredInPanic: Boolean = true,
 )
 
 @Composable
@@ -57,6 +67,8 @@ fun ProtectionScreen(
     onOpenAdult: () -> Unit,
     onOpenDns: () -> Unit,
     onOpenImages: () -> Unit,
+    mediaPauseGranted: Boolean,
+    onGrantMediaAccess: () -> Unit,
 ) {
     val adultBlock by viewModel.adultBlockEnabled.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
@@ -64,6 +76,11 @@ fun ProtectionScreen(
     val embedded by viewModel.embeddedBrowsers.collectAsStateWithLifecycle()
     val detected by viewModel.detectedWebViewApps.collectAsStateWithLifecycle()
     val foldFloating by viewModel.foldFloating.collectAsStateWithLifecycle()
+    val redirect by viewModel.redirectAddress.collectAsStateWithLifecycle()
+    val safeSearch by viewModel.safeSearch.collectAsStateWithLifecycle()
+    val unsupported by viewModel.unsupportedBrowsers.collectAsStateWithLifecycle()
+    val ignored by viewModel.ignoredApps.collectAsStateWithLifecycle()
+    val ignoredInPanic by viewModel.ignoredInPanic.collectAsStateWithLifecycle()
     val approvalMode by viewModel.approvalMode.collectAsStateWithLifecycle()
     val pending by viewModel.pendingApprovals.collectAsStateWithLifecycle()
     // El estado del modo estricto solo cambia en los límites de su horario.
@@ -72,7 +89,7 @@ fun ProtectionScreen(
     val adminGrantUntilMs by viewModel.adminOffGrantUntilMs.collectAsStateWithLifecycle()
 
     ProtectionContent(
-        state = ProtectionUiState(adultBlock, newApps, embedded, detected, foldFloating, approvalMode, pending.size, strictState, missingPermissions, adminGrantUntilMs, nowMs),
+        state = ProtectionUiState(adultBlock, newApps, embedded, detected, foldFloating, approvalMode, pending.size, strictState, missingPermissions, adminGrantUntilMs, nowMs, mediaPauseGranted, redirect, safeSearch, unsupported, ignored, ignoredInPanic),
         snackbar = rememberMessageSnackbar(message, viewModel::clearMessage),
         onOpenPermissions = onOpenPermissions,
         onOpenStrict = onOpenStrict,
@@ -86,6 +103,12 @@ fun ProtectionScreen(
         onEmbeddedChange = viewModel::setEmbeddedBrowsers,
         onFoldFloatingChange = viewModel::setFoldFloating,
         onRequestAdminOff = viewModel::requestAdminOff,
+        onGrantMediaAccess = onGrantMediaAccess,
+        onRedirectChange = viewModel::setRedirectAddress,
+        onSafeSearchChange = viewModel::setSafeSearch,
+        onUnsupportedChange = viewModel::setUnsupportedBrowsers,
+        onIgnoredChange = viewModel::setIgnoredApps,
+        onIgnoredInPanicChange = viewModel::setIgnoredInPanic,
     )
 }
 
@@ -94,6 +117,9 @@ private enum class ProtectionPage(val title: String) {
     UNINSTALL("Contra la desinstalación"),
     NEW_APPS("Apps recién instaladas"),
     EMBEDDED("Navegadores dentro de apps"),
+    REDIRECT("Al bloquear una web"),
+    UNSUPPORTED("Navegadores no compatibles"),
+    IGNORED("Apps ignoradas"),
 }
 
 @Composable
@@ -112,6 +138,12 @@ internal fun ProtectionContent(
     onEmbeddedChange: (EmbeddedBrowserPolicy) -> Unit,
     onFoldFloatingChange: (Boolean) -> Unit,
     onRequestAdminOff: () -> Unit = {},
+    onGrantMediaAccess: () -> Unit = {},
+    onRedirectChange: (String) -> Unit = {},
+    onSafeSearchChange: (Boolean) -> Unit = {},
+    onUnsupportedChange: (UnsupportedBrowserPolicy) -> Unit = {},
+    onIgnoredChange: (Set<String>) -> Unit = {},
+    onIgnoredInPanicChange: (Boolean) -> Unit = {},
 ) {
     var page by rememberSaveable { mutableStateOf<ProtectionPage?>(null) }
     val adminGranted = state.adminGrantUntilMs > state.nowMs
@@ -142,6 +174,11 @@ internal fun ProtectionContent(
                             "Contenido adulto", state.adultBlock, onAdultBlockChange,
                             subtitle = "Si lo apagas con una aprobación, se enciende solo pasado un día.",
                         )
+                        FgSwitchRow(
+                            "Búsqueda segura sin VPN", state.safeSearch, onSafeSearchChange,
+                            subtitle = "Reescribe las búsquedas de Google, Bing, Yahoo, Yandex y DuckDuckGo en el navegador. " +
+                                "Requiere Android 11 o superior. En YouTube solo se puede forzar por DNS.",
+                        )
                         FgRow("Listas, palabras y excepciones", subtitle = "Webs, búsquedas y páginas para adultos", onClick = onOpenAdult)
                         FgRow("Filtro DNS", icon = FgIcons.Globe, onClick = onOpenDns)
                         FgRow("Detección de imágenes", icon = FgIcons.Block, onClick = onOpenImages)
@@ -159,9 +196,23 @@ internal fun ProtectionContent(
                             },
                             onClick = { page = ProtectionPage.EMBEDDED },
                         )
+                        FgRow(
+                            "Navegadores no compatibles", value = if (state.unsupportedBrowsers.enabled) "Bloqueados" else "No",
+                            onClick = { page = ProtectionPage.UNSUPPORTED },
+                        )
+                        FgRow(
+                            "Al bloquear una web", value = if (state.redirectAddress == RedirectAddress.BLANK) "En blanco" else "Otra web",
+                            onClick = { page = ProtectionPage.REDIRECT },
+                        )
+                        FgRow("Apps ignoradas", value = state.ignoredApps.size.toString(), onClick = { page = ProtectionPage.IGNORED })
                         FgSwitchRow(
                             "Cerrar ventanas flotantes", state.foldFloating, onFoldFloatingChange,
                             subtitle = "Al bloquear una app, intenta cerrar también su ventana de imagen en imagen. Depende del teléfono y puede no funcionar.",
+                        )
+                        FgRow(
+                            "Pausar música y vídeo", value = if (state.mediaPauseGranted) "Activado" else "Falta el permiso",
+                            subtitle = "Al bloquear una app se pausa lo que suene en ella. Usa el acceso a notificaciones.",
+                            onClick = onGrantMediaAccess,
                         )
                     }
                 }
@@ -180,6 +231,9 @@ internal fun ProtectionContent(
                         ProtectionPage.UNINSTALL -> UninstallGroups(adminGranted, state.adminGrantUntilMs, onRequestAdminOff)
                         ProtectionPage.NEW_APPS -> NewAppsCard(state.newApps, onNewAppsChange)
                         ProtectionPage.EMBEDDED -> EmbeddedBrowsersCard(state.embedded, state.detectedWebViewApps, onEmbeddedChange)
+                        ProtectionPage.REDIRECT -> RedirectCard(state.redirectAddress, onRedirectChange)
+                        ProtectionPage.UNSUPPORTED -> UnsupportedBrowsersCard(state.unsupportedBrowsers, onUnsupportedChange)
+                        ProtectionPage.IGNORED -> IgnoredAppsCard(state.ignoredApps, state.ignoredInPanic, onIgnoredChange, onIgnoredInPanicChange)
                     }
                 }
             }

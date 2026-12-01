@@ -269,6 +269,27 @@ describe("copias de seguridad", () => {
     expect((await latest(ana.accessToken, "?maxFormat=1")).rawPayload.toString()).toBe("vieja 1");
   });
 
+  it("hay un tope de 10 copias por cuenta entre todos los formatos, que nunca borra la recién subida", async () => {
+    const ana = await registerVerified(s);
+    const [user] = await s.deps.db.query("SELECT id FROM users");
+    // Diez copias de diez formatos, todas con una hora posterior a la que va a llegar (reloj del servidor atrasado).
+    for (let format = 1; format <= 10; format++)
+      await s.deps.db.query("INSERT INTO backups (user_id, format, blob, created_at) VALUES ($1,$2,$3,$4)", [user!.id, format, bytes("x"), new Date(s.deps.now().getTime() + format * 60_000)]);
+    expect((await put(ana.accessToken, bytes("recién subida"), 11)).statusCode).toBe(201);
+    const rows = await s.deps.db.query("SELECT format FROM backups ORDER BY format");
+    expect(rows.map((r) => r.format)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
+  it("la recién subida no se borra aunque las anteriores de su formato lleven una hora posterior", async () => {
+    const ana = await registerVerified(s);
+    const [user] = await s.deps.db.query("SELECT id FROM users");
+    for (let i = 1; i <= 5; i++)
+      await s.deps.db.query("INSERT INTO backups (user_id, format, blob, created_at) VALUES ($1,1,$2,$3)", [user!.id, bytes("x"), new Date(s.deps.now().getTime() + i * 60_000)]);
+    const { id } = (await put(ana.accessToken, bytes("recién subida"))).json() as { id: string };
+    expect(await s.deps.db.query("SELECT 1 FROM backups WHERE id = $1", [id])).toHaveLength(1);
+    expect(await s.deps.db.query("SELECT 1 FROM backups")).toHaveLength(5);
+  });
+
   it("conserva las 5 últimas y se pueden borrar todas", async () => {
     const ana = await registerVerified(s);
     for (let i = 0; i < 7; i++) {

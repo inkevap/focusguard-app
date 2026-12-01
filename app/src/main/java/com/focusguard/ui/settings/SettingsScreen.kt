@@ -28,6 +28,8 @@ import com.focusguard.ui.components.FgGroup
 import com.focusguard.ui.components.FgRow
 import com.focusguard.ui.components.FgScreen
 import com.focusguard.ui.components.FgSwitchRow
+import com.focusguard.ui.components.FgRadioGroup
+import com.focusguard.ui.components.PatternPad
 import com.focusguard.ui.components.PinField
 import com.focusguard.ui.components.PrimaryButton
 import com.focusguard.ui.components.SubPageHost
@@ -45,7 +47,7 @@ private enum class SettingsPage(val title: String) {
     NOTIFICATIONS("Notificaciones de apps"),
     LOCK("Pantalla de bloqueo"),
     ICON("Icono de la app"),
-    PIN("PIN de la app"),
+    PIN("PIN o patrón"),
     DAY_START("Inicio del día"),
     STATS("Estadísticas de navegación"),
     FILE("Copia en un archivo"),
@@ -120,7 +122,7 @@ fun SettingsScreen(
                         )
                         FgRow("Pantalla de bloqueo", icon = FgIcons.Block, onClick = { page = SettingsPage.LOCK })
                         FgRow("Icono de la app", icon = FgIcons.Apps, value = viewModel.launcherIcon.label, onClick = { page = SettingsPage.ICON })
-                        FgRow("PIN de la app", icon = FgIcons.Lock, value = if (pinEnabled) "Activado" else "No", onClick = { page = SettingsPage.PIN })
+                        FgRow("PIN o patrón", icon = FgIcons.Lock, value = if (pinEnabled) "Activado" else "No", onClick = { page = SettingsPage.PIN })
                     }
                 }
                 item {
@@ -312,17 +314,35 @@ private fun DayStartPage(dayStart: Int, onSave: (Int) -> Unit, snackbar: Snackba
 private fun AppPinPage(viewModel: SettingsViewModel, enabled: Boolean, snackbar: SnackbarHostState, onBack: () -> Unit) {
     var newPin by remember { mutableStateOf("") }
     var currentPin by remember { mutableStateOf("") }
+    var newDots by remember { mutableStateOf(emptyList<Int>()) }
+    var currentDots by remember { mutableStateOf(emptyList<Int>()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var usesPattern by remember { mutableStateOf(viewModel.usesPattern) }
+    var choosePattern by remember { mutableStateOf(usesPattern) }
+    val finish = { result: String? ->
+        error = result
+        if (result == null) {
+            newPin = ""
+            currentPin = ""
+            newDots = emptyList()
+            currentDots = emptyList()
+            usesPattern = viewModel.usesPattern
+        }
+    }
+    val changing = enabled && choosePattern == usesPattern
 
     FgScreen(
-        "PIN de la app", onBack = onBack, snackbar = snackbar,
+        "PIN o patrón", onBack = onBack, snackbar = snackbar,
         bottomBar = {
             BottomAction {
+                val name = if (choosePattern) "patrón" else "PIN"
                 PrimaryButton(
-                    text = if (enabled) "Cambiar PIN" else "Activar PIN",
+                    text = if (changing) "Cambiar $name" else if (enabled) "Usar $name" else "Activar $name",
                     onClick = {
-                        error = viewModel.enableAppPin(newPin, currentPin)
-                        if (error == null) { newPin = ""; currentPin = "" }
+                        finish(
+                            if (choosePattern) viewModel.enableAppPattern(newDots, currentPin, currentDots)
+                            else viewModel.enableAppPin(newPin, currentPin, currentDots),
+                        )
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -331,26 +351,44 @@ private fun AppPinPage(viewModel: SettingsViewModel, enabled: Boolean, snackbar:
     ) {
         item {
             GroupStack {
-                FgGroup(
-                    footer = if (enabled) "Se pide al abrir FocusGuard. Es el mismo PIN que usa el modo estricto."
-                    else "Pide un PIN cada vez que abres FocusGuard, para que nadie cambie tus reglas.",
-                ) {
-                    if (viewModel.hasPin) FgCell { PinField("PIN actual", currentPin, { currentPin = it }) }
+                FgRadioGroup(
+                    options = listOf(
+                        Triple(false, "PIN", "Es el mismo PIN que usan el modo estricto y los candados."),
+                        Triple(true, "Patrón", "Solo sirve para entrar en la app; el PIN del modo estricto no cambia."),
+                    ),
+                    selected = choosePattern,
+                    onSelect = { choosePattern = it; error = null },
+                    header = "Para entrar en FocusGuard",
+                )
+                // Con patrón, el PIN actual solo hace falta para volver a entrar con PIN.
+                val asksPin = viewModel.hasPin && (!choosePattern || !usesPattern)
+                if (asksPin || usesPattern) {
+                    FgGroup(header = "Lo actual") {
+                        if (asksPin) FgCell { PinField("PIN actual", currentPin, { currentPin = it }) }
+                        if (usesPattern) FgCell { PatternPad("Patrón actual", currentDots, { currentDots = it }, Modifier.fillMaxWidth()) }
+                    }
+                }
+                FgGroup(footer = "Se pide al abrir FocusGuard, para que nadie cambie tus reglas.") {
                     FgCell {
-                        PinField(
-                            label = if (viewModel.hasPin) "Nuevo PIN (déjalo vacío para conservar el actual)" else "PIN de 4 a 8 dígitos",
-                            value = newPin,
-                            onChange = { newPin = it },
-                            error = error,
-                        )
+                        if (choosePattern) {
+                            PatternPad("Nuevo patrón (al menos 4 puntos)", newDots, { newDots = it }, Modifier.fillMaxWidth(), error = error)
+                        } else {
+                            PinField(
+                                label = if (viewModel.hasPin) "Nuevo PIN (déjalo vacío para conservar el actual)" else "PIN de 4 a 8 dígitos",
+                                value = newPin,
+                                onChange = { newPin = it },
+                                error = error,
+                            )
+                        }
                     }
                 }
                 if (enabled) {
                     FgGroup {
-                        FgActionRow("Quitar PIN", {
-                            error = viewModel.disableAppPin(currentPin)
-                            if (error == null) currentPin = ""
-                        }, danger = true)
+                        FgActionRow(
+                            if (usesPattern) "Quitar el patrón" else "Quitar PIN",
+                            { finish(viewModel.disableAppPin(currentPin, currentDots)) },
+                            danger = true,
+                        )
                     }
                 }
             }

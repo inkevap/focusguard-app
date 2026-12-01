@@ -40,6 +40,13 @@ private class MemoryRequests(initial: List<ApprovalRequest>) : PartnerRequestSto
     }
 
     fun get(id: Long) = _pending.value.first { it.id == id }
+
+    override var replaced: List<ApprovalRequest> = emptyList()
+        private set
+
+    override fun addReplaced(request: ApprovalRequest) { replaced = replaced + request }
+
+    override fun forgetReplaced(request: ApprovalRequest) { replaced = replaced.filterNot { it.id == request.id } }
 }
 
 private fun partnerRequest(id: Long = 1, remoteId: String? = null, remote: RemoteStatus = RemoteStatus.NOT_SENT, mode: ApprovalMode = ApprovalMode.PARTNER) =
@@ -106,8 +113,26 @@ class PartnerRepositoryTest {
     @Test fun invitarDejaAlCompanieroComoInvitado() = runBlocking {
         val transport = FakeTransport { json(201, """{"id":"p2","email":"luis@example.com"}""") }
         val repo = repo(transport)
-        assertIs<ApiResult.Ok<Unit>>(repo.invite("luis@example.com"))
+        val result = assertIs<ApiResult.Ok<PartnerInvite>>(repo.invite("luis@example.com"))
+        assertIs<PartnerInvite.Invited>(result.value)
         assertEquals(PartnerState.Invited("p2", "luis@example.com"), repo.state.value)
+    }
+
+    @Test fun conUnCompanieroAceptadoLaInvitacionLaApruebaElYNoSeAplicaNada() = runBlocking {
+        partnerStore.value = PartnerState.Active("p1", "luis@example.com")
+        val repo = repo(FakeTransport { json(202, """{"requestId":"req-7","status":"pendiente","expiresAt":"2026-12-01T00:00:00Z"}""") })
+        val result = assertIs<ApiResult.Ok<PartnerInvite>>(repo.invite("marta@example.com"))
+        assertEquals("req-7", assertIs<PartnerInvite.NeedsApproval>(result.value).requestId)
+        assertEquals(PartnerState.Active("p1", "luis@example.com"), repo.state.value)
+        assertEquals(listOf("p1"), repo.partners.value.map { it.id })
+    }
+
+    @Test fun conUnaInvitacionPendienteSeMuestraElMensajeDelServidor() = runBlocking {
+        partnerStore.value = PartnerState.Invited("p1", "luis@example.com")
+        val repo = repo(FakeTransport { json(409, """{"error":"Ya hay una invitación pendiente"}""") })
+        val result = assertIs<ApiResult.Failure>(repo.invite("marta@example.com"))
+        assertEquals("Ya hay una invitación pendiente", result.error.message)
+        assertEquals(listOf("p1"), repo.partners.value.map { it.id })
     }
 
     @Test fun conVariosCompanierosElPrincipalEsElPrimeroQueAcepto() = runBlocking {
@@ -121,7 +146,7 @@ class PartnerRepositoryTest {
     @Test fun invitarAOtroNoQuitaAlCompanieroActivo() = runBlocking {
         partnerStore.value = PartnerState.Active("p1", "luis@example.com")
         val repo = repo(FakeTransport { json(201, """{"id":"p2","email":"marta@example.com"}""") })
-        assertIs<ApiResult.Ok<Unit>>(repo.invite("marta@example.com"))
+        assertIs<ApiResult.Ok<PartnerInvite>>(repo.invite("marta@example.com"))
         assertEquals(PartnerState.Active("p1", "luis@example.com"), repo.state.value)
         assertEquals(listOf("p1", "p2"), repo.partners.value.map { it.id })
     }
@@ -243,6 +268,78 @@ class PartnerApprovalsTest {
         assertTrue(transport.requests.isEmpty())
     }
 
+    @Test fun sinConexionQuedaTrabajoPendienteAunqueSyncDigaQueTodoBien() = runBlocking {
+        val approvals = approvals(MemoryRequests(listOf(partnerRequest())), FakeTransport { null })
+        assertIs<ApiResult.Ok<Unit>>(approvals.sync())
+        assertTrue(approvals.hasUnsent())
+    }
+
+    @Test fun enviadaORechazadaYaNoQuedaPorMandar() = runBlocking {
+        val sent = approvals(MemoryRequests(listOf(partnerRequest())), FakeTransport { json(201, """{"requestId":"req-1"}""") })
+        sent.sync()
+        assertFalse(sent.hasUnsent())
+        val refused = approvals(MemoryRequests(listOf(partnerRequest())), FakeTransport { json(409, """{"error":"x"}""") })
+        refused.sync()
+        assertFalse(refused.hasUnsent())
+    }
+
+    @Test fun laQueEsperaSuHoraNoEstaPorMandarPeroSigueRetenida() {
+        val sendAfter = Instant.parse("2026-01-02T00:00:00Z")
+        val requests = MemoryRequests(listOf(partnerRequest().copy(sendAfter = sendAfter)))
+        var now = sendAfter.minusSeconds(1)
+        val approvals = PartnerApprovals(ServerApi(FakeTransport { null }, { "https://fg.test" }, account), requests, account) { now }
+        assertFalse(approvals.hasUnsent())
+        assertTrue(approvals.isHeld(1))
+        now = sendAfter
+        assertTrue(approvals.hasUnsent())
+        assertFalse(approvals.isHeld(1))
+    }
+
+    @Test fun laSustituidaSeRetiraDelServidorAntesDeMandarLaNueva() = runBlocking {
+        val requests = MemoryRequests(listOf(partnerRequest(id = 2)))
+        requests.addReplaced(partnerRequest(remoteId = "vieja", remote = RemoteStatus.WAITING))
+        val transport = FakeTransport { if (it.url.endsWith("/cancel")) json(204, "") else json(201, """{"requestId":"nueva"}""") }
+        approvals(requests, transport).sync()
+        assertEquals(listOf("/requests/vieja/cancel", "/requests"), transport.paths())
+        assertTrue(requests.replaced.isEmpty())
+    }
+
+    @Test fun sinConexionLaSustituidaSeGuardaParaRetirarlaDespues() = runBlocking {
+        val requests = MemoryRequests(emptyList())
+        requests.addReplaced(partnerRequest(remoteId = "vieja", remote = RemoteStatus.WAITING))
+        var online = false
+        val approvals = approvals(requests, FakeTransport { if (online) json(204, "") else null })
+        approvals.sync()
+        assertEquals(1, requests.replaced.size)
+        assertTrue(approvals.hasUnsent())
+        online = true
+        approvals.sync()
+        assertTrue(requests.replaced.isEmpty())
+        assertFalse(approvals.hasUnsent())
+    }
+
+    @Test fun siElServidorYaNoDejaCancelarLaSustituidaNoSeInsiste() = runBlocking {
+        val requests = MemoryRequests(emptyList())
+        requests.addReplaced(partnerRequest(remoteId = "vieja", remote = RemoteStatus.WAITING))
+        approvals(requests, FakeTransport { json(409, """{"error":"Ya respondida"}""") }).sync()
+        assertTrue(requests.replaced.isEmpty())
+    }
+
+    @Test fun laQueSeSustituyeMientrasSaleSeRetira() = runBlocking {
+        val requests = MemoryRequests(listOf(partnerRequest()))
+        val transport = FakeTransport {
+            if (it.url.endsWith("/cancel")) {
+                json(204, "")
+            } else {
+                requests.remove(1)
+                json(201, """{"requestId":"huerfana"}""")
+            }
+        }
+        approvals(requests, transport).sync()
+        assertEquals(listOf("/requests", "/requests/huerfana/cancel"), transport.paths())
+        assertTrue(requests.replaced.isEmpty())
+    }
+
     @Test fun noMandaLasSolicitudesQueNoSonDelCompaniero() = runBlocking {
         val requests = MemoryRequests(listOf(partnerRequest(mode = ApprovalMode.DELAY_24H)))
         val transport = FakeTransport { json(201, """{"requestId":"x"}""") }
@@ -270,7 +367,8 @@ class PartnerApprovalsTest {
         val transport = FakeTransport { json(409, """{"error":"Aún no tienes un compañero que haya aceptado"}""") }
         val approvals = approvals(requests, transport)
         assertIs<ApiResult.Failure>(approvals.sync())
-        assertIs<ApiResult.Ok<Unit>>(approvals.sync())
+        // No se reenvía, pero la pantalla sigue viendo el rechazo aunque lo recibiera primero el trabajo en segundo plano.
+        assertIs<ApiResult.Failure>(approvals.sync())
         assertEquals(1, transport.requests.size)
     }
 

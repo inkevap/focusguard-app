@@ -23,7 +23,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -117,7 +119,8 @@ fun AppNavigation(
                             selected = route == item.route,
                             onClick = { nav.goTo(item.route) },
                             icon = { Icon(item.icon, contentDescription = null) },
-                            label = { Text(item.label) },
+                            // shortcut: sin espaciado y sin partir; con letra de accesibilidad muy grande «Protección» puede salirse de su hueco, ajustar el tamaño al ancho si pasa.
+                            label = { Text(item.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Visible, letterSpacing = 0.sp) },
                         )
                     }
                 }
@@ -184,6 +187,8 @@ fun AppNavigation(
                     onOpenAdult = { nav.navigate(Routes.ADULT) },
                     onOpenDns = { nav.navigate(Routes.DNS) },
                     onOpenImages = { nav.navigate(Routes.IMAGES) },
+                    mediaPauseGranted = granted[Permission.NOTIFICATION_ACCESS] == true,
+                    onGrantMediaAccess = { onGrant(Permission.NOTIFICATION_ACCESS) },
                 )
             }
             composable(TopLevel.Settings.route) {

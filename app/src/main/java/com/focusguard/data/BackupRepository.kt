@@ -27,6 +27,7 @@ class BackupRepository(
     private val strict: StrictRepository,
     private val lockStyle: LockStyleRepository,
     private val guard: ChangeGuard,
+    private val clock: TrustedClock,
 ) : SyncLocal {
 
     /** El archivo local solo lleva lo que se puede compartir sin contar nada íntimo: perfiles (sin Wi-Fi ni ubicación) y los ajustes sencillos. */
@@ -85,7 +86,7 @@ class BackupRepository(
         applySettings(plan)
         plan.lockStyle?.let(lockStyle::save)
         plan.strict?.let(strict::saveConfig)
-        snapshot.profiles.forEach { profiles.save(it.copy(id = 0, pausedUntil = null)) }
+        snapshot.profiles.forEach { profiles.save(RestorePolicy.imported(it, clock.now())) }
         return Report(snapshot.profiles.size, plan.strictNeedsPin, plan.strictNeedsPartner)
     }
 
@@ -118,5 +119,5 @@ class BackupRepository(
     override fun setLastSyncMs(ms: Long?) = settings.setLastSyncMs(ms)
 
     private fun restoreState() =
-        RestoreState(guard.approvalRequired, strict.hasPin, settings.newApps.value, settings.embeddedBrowsers.value, lockStyle.style.value, strict.config.value, guard.partnerLinked)
+        RestoreState(guard.needsApproval(ApprovalExecutor.KEY_DAY_START), strict.hasPin, settings.newApps.value, settings.embeddedBrowsers.value, lockStyle.style.value, strict.config.value, guard.partnerLinked)
 }

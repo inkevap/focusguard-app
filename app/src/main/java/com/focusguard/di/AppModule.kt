@@ -45,6 +45,8 @@ import com.focusguard.data.NotificationLog
 import com.focusguard.data.NoticeLedger
 import com.focusguard.data.BreathingPrefs
 import com.focusguard.data.CategoryCatalog
+import com.focusguard.data.DatasetRepository
+import com.focusguard.data.DatasetStore
 import com.focusguard.data.TemplateCatalog
 import com.focusguard.ui.templates.TemplatesViewModel
 import com.focusguard.data.ChangeGuard
@@ -98,6 +100,7 @@ import com.focusguard.ui.streak.StreakViewModel
 import com.focusguard.ui.urge.UrgeViewModel
 import com.focusguard.ui.weekly.WeeklyViewModel
 import com.focusguard.ui.OnboardingViewModel
+import com.focusguard.ui.PinRecoveryViewModel
 import com.focusguard.ui.profiles.ProfileEditViewModel
 import com.focusguard.ui.profiles.ProfilePreviewViewModel
 import com.focusguard.permissions.PermissionChecker
@@ -135,22 +138,26 @@ val appModule = module {
     single { get<AppDatabase>().habitsDao() }
     single { HabitsStore(get(), get(), get()) }
     single { LauncherIconManager(androidContext(), get()) }
-    single { UsageHistory(androidContext(), get(), get(), get()) }
+    single { UsageHistory(androidContext(), get(), get(), get(), get()) }
     single { get<AppDatabase>().capturedNotificationDao() }
     single { NotificationLog(get()) }
     single { BlockGate() }
     single { WrongBlockReporter(get(), get()) }
     single { ServerBackupRepository(get(), get(), get(), get()) }
-    single { BackupRepository(androidContext(), get(), get(), get(), get(), get()) }
+    single { BackupRepository(androidContext(), get(), get(), get(), get(), get(), get()) }
     single { TrustedClock(androidContext()) }
     single { SettingsRepository(androidContext()) }
     single { com.focusguard.vision.ImageProbeStats() }
     single { BreathingPrefs(androidContext()) }
     single { StrictRepository(androidContext()) }
     single { StrictGuard(get(), get()) }
-    single { ApprovalRepository(androidContext(), get()) }
+    single {
+        val context = androidContext()
+        val clock = get<TrustedClock>()
+        ApprovalRepository(context, clock) { PartnerSync.sendRequest(context, it, clock.now()) }
+    }
     single { ApprovalGate(get()) }
-    single { ProfileLockRepository(androidContext()) }
+    single { ProfileLockRepository(androidContext(), get<TrustedClock>()::now) }
     single { ChangeGuard(get(), get(), get(), get(), get()) }
     single { get<AppDatabase>().profilePauseDao() }
     single { get<AppDatabase>().dayRecordDao() }
@@ -243,13 +250,16 @@ val appModule = module {
         val context = androidContext()
         PartnerEventOutbox(get(), get(), get(), get(), { get<SettingsRepository>().partnerNotices.value }, get<TrustedClock>()::now, { PartnerSync.flushSoon(context) }, { type -> get<SettingsRepository>().let { it.partnerPanel.value.active(it.parentalMode.value).allows(type) } })
     }
-    single { CategoryCatalog.fromAssets(androidContext()) }
+    single { DatasetRepository(get(), DatasetStore.of(androidContext())) }
+    // Se leen cada vez que se piden: así lo recién descargado llega a la siguiente pantalla.
+    factory { CategoryCatalog.load(androidContext()) }
     single { TemplateCatalog.fromAssets(androidContext()) }
     single { PermissionChecker(androidContext()) }
     single { DeviceContextProvider(androidContext()) }
-    single { SubAppCatalog.fromAssets(androidContext()) }
+    factory { SubAppCatalog.load(androidContext()) }
+    viewModel { PinRecoveryViewModel(get(), get(), get(), get(), get()) }
     viewModel { ProfilesViewModel(get(), get(), get(), get()) }
-    viewModel { ProfileEditViewModel(get(), get(), get(), get(), get(), get(), { installedPackages(androidContext()) }) }
+    viewModel { ProfileEditViewModel(get(), get(), get(), get(), get(), get(), { installedPackages(androidContext()) }, get(), get()) }
     viewModel { ProfileLockViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { ProfilePreviewViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { SessionViewModel(get(), get(), get(), get()) }
@@ -276,5 +286,5 @@ val appModule = module {
     viewModel { StatsViewModel(get(), androidContext(), get(), get(), get(), get(), get()) }
     viewModel { AccountViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { ProtectionViewModel(get(), get(), get(), get(), get()) }
+    viewModel { ProtectionViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
 }

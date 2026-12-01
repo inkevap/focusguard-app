@@ -23,8 +23,8 @@ android {
         applicationId = "com.focusguard"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "0.8.6"
+        versionCode = 40
+        versionName = "0.9.0"
         // Dirección del servidor propio por defecto: `./gradlew assembleRelease -PserverUrl=https://focusguard.midominio.com`.
         // Vacía = la pone el usuario en la app. No es un secreto.
         buildConfigField("String", "SERVER_URL", "\"${providers.gradleProperty("serverUrl").getOrElse("")}\"")
@@ -62,8 +62,9 @@ android {
         buildConfig = true
     }
     sourceSets["main"].assets.srcDir("$rootDir/data/seed")
-    // Las plantillas personales (`app/personal/plantillas.json`) las ignora git: solo entran en el APK de quien las tiene. Sin ellas se compila igual.
-    sourceSets["main"].assets.srcDir("$projectDir/personal")
+    // Las plantillas personales (`app/personal/plantillas.json`, que git ignora) solo entran si se pide: `-Ppersonal`. Sin eso el APK es el
+    // público y se puede repartir. Sin la carpeta se compila igual.
+    if (providers.gradleProperty("personal").isPresent) sourceSets["main"].assets.srcDir("$projectDir/personal")
     // Los modelos de imágenes (`app/modelos/`) tampoco van a git: cada uno tiene su licencia y esa decisión es del autor. Sin ellos se compila igual.
     sourceSets["main"].assets.srcDir("$projectDir/modelos")
     // Un modelo comprimido no se puede abrir directamente desde el archivo: sin comprimir se mapea en memoria sin copiarlo.

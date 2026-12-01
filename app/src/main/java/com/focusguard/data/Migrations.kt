@@ -188,6 +188,13 @@ val MIGRATION_18_19 = object : Migration(18, 19) {
     }
 }
 
+/** v20 → v21: perfiles que añaden las apps recién instaladas. */
+val MIGRATION_20_21 = object : Migration(20, 21) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `profiles` ADD COLUMN `autoAddSinceMs` INTEGER")
+    }
+}
+
 /** v19 → v20: límite compartido o por app, y el uso de cada app en los límites por app. */
 val MIGRATION_19_20 = object : Migration(19, 20) {
     override fun migrate(db: SupportSQLiteDatabase) {

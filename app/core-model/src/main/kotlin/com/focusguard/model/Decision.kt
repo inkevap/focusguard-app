@@ -8,6 +8,8 @@ data class ForegroundState(
     /** Dirección leída de la barra de un navegador; null si no hay o no es un navegador. */
     val url: String? = null,
     val isBrowser: Boolean = false,
+    /** Cuándo se instaló la app por primera vez; solo se rellena si algún perfil añade las apps nuevas (A10). */
+    val installedAt: Instant? = null,
 )
 
 enum class BlockReason {
@@ -37,6 +39,9 @@ enum class BlockReason {
 
     /** App que enseña una vista web propia (navegador integrado), bloqueada por el ajuste de navegadores dentro de apps (B8). */
     EMBEDDED_BROWSER,
+
+    /** Navegador cuya barra de direcciones no se sabe leer, bloqueado por el ajuste de navegadores no compatibles (B5). */
+    UNSUPPORTED_BROWSER,
 
     /** Contenido adulto: un dominio o palabras de las listas del servidor o del usuario (D2, D3). */
     ADULT_CONTENT,

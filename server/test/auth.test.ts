@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { drainMailQueue } from "../src/mailqueue.js";
 import { loadConfig } from "../src/config.js";
+import { smtpOptions } from "../src/mailer.js";
 import { RateLimiter } from "../src/ratelimit.js";
 import { purgeExpiredTokens } from "../src/tokens.js";
 import { advance, bearer, flushMail, linkToken, post as hpost, putDevice, register, startServer, type TestServer } from "./helpers.js";
@@ -38,7 +39,28 @@ describe("registro e inicio de sesión", () => {
     expect(unknown.json()).toEqual(bad.json());
   });
 
-  it("limita los intentos de inicio de sesión por correo", async () => {
+  const login = (ip: string, password = "mala-contraseña", email = "ana@example.com") =>
+    s.app.inject({ method: "POST", url: "/auth/login", remoteAddress: ip, payload: { email, password } });
+
+  it("los fallos desde una IP no dejan fuera a la dueña desde otra", async () => {
+    await register(s);
+    for (let i = 0; i < 12; i++) await login("203.0.113.9");
+    expect((await login("203.0.113.9", "contraseña-larga")).statusCode).toBe(429);
+    expect((await login("198.51.100.7", "contraseña-larga")).statusCode).toBe(200);
+  });
+
+  it("pone un techo por correo a los intentos repartidos entre muchas IP", async () => {
+    await register(s);
+    // Lo que una IP ya tiene frenado no cuenta para el techo.
+    for (let i = 0; i < 25; i++) await login("203.0.113.1");
+    for (let n = 2; n <= 10; n++) for (let i = 0; i < 10; i++) expect((await login(`203.0.113.${n}`)).statusCode).toBe(401);
+    expect((await login("198.51.100.7", "contraseña-larga")).statusCode).toBe(429);
+    expect((await login("198.51.100.7", "mala-contraseña", "bea@example.com")).statusCode).toBe(401);
+    advance(s, 61 * 60_000);
+    expect((await login("198.51.100.7", "contraseña-larga")).statusCode).toBe(200);
+  });
+
+  it("limita los intentos de inicio de sesión por correo desde una misma IP", async () => {
     await register(s);
     for (let i = 0; i < 10; i++) await post("/auth/login", { email: "ana@example.com", password: "mala-contraseña" });
     expect((await post("/auth/login", { email: "ana@example.com", password: "contraseña-larga" })).statusCode).toBe(429);
@@ -111,6 +133,18 @@ describe("restablecer contraseña", () => {
     expect((await post("/auth/password/reset/confirm", { token, password: "otra-contraseña-2" })).statusCode).toBe(400);
   });
 
+  it("agotar el cupo desde una IP no deja sin enlace al dueño, y hay un techo por correo", async () => {
+    const ask = async (ip: string, email = "ana@example.com") =>
+      (await s.app.inject({ method: "POST", url: "/auth/password/reset", payload: { email }, remoteAddress: ip })).statusCode;
+    for (let i = 0; i < 3; i++) expect(await ask("10.0.0.1")).toBe(202);
+    for (let i = 0; i < 5; i++) expect(await ask("10.0.0.1")).toBe(429);
+    // Otras IP siguen pudiendo; lo frenado antes no gastó el techo (10 por correo).
+    for (const ip of ["10.0.0.2", "10.0.0.3"]) for (let i = 0; i < 3; i++) expect(await ask(ip)).toBe(202);
+    expect(await ask("10.0.0.4")).toBe(202);
+    expect(await ask("10.0.0.4")).toBe(429);
+    expect(await ask("10.0.0.4", "otra@example.com")).toBe(202);
+  });
+
   it("no revela si el correo existe", async () => {
     const known = await post("/auth/password/reset", { email: "ana@example.com" });
     await register(s);
@@ -173,6 +207,11 @@ describe("limpieza y errores", () => {
 
 describe("configuración", () => {
   const base = { PUBLIC_URL: "https://fg.test", JWT_SECRET: "a".repeat(40) };
+
+  it("exige TLS al correo solo en el puerto 587", () => {
+    const requireTLS = (port: string) => smtpOptions(loadConfig({ ...base, SMTP_HOST: "smtp.test", SMTP_PORT: port })).requireTLS;
+    expect(["587", "465", "25"].map(requireTLS)).toEqual([true, false, false]);
+  });
 
   it("exige SMTP en producción", () => {
     expect(() => loadConfig({ ...base, NODE_ENV: "production" })).toThrow(/SMTP_HOST/);

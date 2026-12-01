@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.focusguard.data.AdultFilterProvider
 import com.focusguard.data.ApprovalExecutor
 import com.focusguard.data.ChangeGuard
 import com.focusguard.data.PartnerEventOutbox
@@ -21,8 +22,10 @@ import com.focusguard.decision.CategoryTable
 import com.focusguard.decision.Conditions
 import com.focusguard.decision.ConsciousEdit
 import com.focusguard.decision.EndRules
+import com.focusguard.decision.ListImport
 import com.focusguard.decision.ScheduleTemplate
 import com.focusguard.decision.ProfileActivation
+import com.focusguard.decision.ProfileDuplicate
 import com.focusguard.decision.Weakening
 import com.focusguard.service.DeviceContextProvider
 import com.focusguard.ui.plural
@@ -42,6 +45,7 @@ import com.focusguard.model.WebMatchType
 import com.focusguard.model.WebRule
 import java.time.DayOfWeek
 import java.time.Instant
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -155,6 +159,8 @@ class ProfileEditViewModel(
     private val categoryTable: CategoryTable,
     /** Los paquetes instalados con icono; consulta al sistema, así que se llama fuera del hilo principal. */
     private val installedPackages: () -> Set<String>,
+    private val clock: TrustedClock,
+    private val adultFilter: AdultFilterProvider,
 ) : ViewModel() {
 
     val subAppRules = catalog.rules
@@ -207,9 +213,19 @@ class ProfileEditViewModel(
 
     fun setEmoji(value: String) { profile = profile.copy(emoji = value) }
 
-    /** Las categorías solo valen en modo bloquear: al pasar a «permitir solo esto» se quitan para que no reaparezcan a escondidas. */
+    /** Las categorías y las apps nuevas solo valen en modo bloquear: al pasar a «permitir solo esto» se quitan para que no reaparezcan a escondidas. */
     fun setMode(mode: BlockMode) {
-        profile = profile.copy(mode = mode, categories = if (mode == BlockMode.BLOCK) profile.categories else emptySet())
+        val block = mode == BlockMode.BLOCK
+        profile = profile.copy(
+            mode = mode,
+            categories = if (block) profile.categories else emptySet(),
+            addNewAppsSince = profile.addNewAppsSince.takeIf { block },
+        )
+    }
+
+    /** Desde que se marca; si el perfil ya lo tenía, conserva su fecha (volver a marcarlo antes de guardar no cambia nada). */
+    fun setAddNewApps(enabled: Boolean) {
+        profile = profile.copy(addNewAppsSince = if (enabled) original?.addNewAppsSince ?: clock.now() else null)
     }
 
     fun setApps(apps: Set<String>) { profile = profile.copy(apps = apps) }
@@ -223,6 +239,58 @@ class ProfileEditViewModel(
     }
 
     fun removeWeb(rule: WebRule) { profile = profile.copy(webs = profile.webs - rule) }
+
+    /** B7: un archivo elegido; [read] devuelve como mucho un byte más que el tope, o null si no se pudo leer. */
+    fun importFile(read: () -> ByteArray?) {
+        viewModelScope.launch {
+            val bytes = withContext(Dispatchers.IO) { read() }
+            when {
+                bytes == null -> message = "No se pudo leer el archivo."
+                bytes.size > ListImport.MAX_BYTES -> message = IMPORT_TOO_BIG
+                else -> importText(bytes.decodeToString())
+            }
+        }
+    }
+
+    /**
+     * B7: añade al borrador las webs y palabras de [text]. Nada cambia hasta «Guardar», así que en «permitir solo» pasa por la misma
+     * aprobación que añadirlas a mano.
+     */
+    fun importText(text: String) {
+        val existing = profile.webs
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.Default) {
+                ListImport.parse(text, existing, Locale.getDefault().language, adultFilter.filter.value)
+            }
+            // Si la app se reabrió y el perfil aún no ha cargado, la carga pisaría lo importado.
+            if (loadedId != 0L && original == null) {
+                message = "No se pudo importar todavía: inténtalo otra vez."
+                return@launch
+            }
+            message = when (result) {
+                ListImport.Result.TooBig -> IMPORT_TOO_BIG
+                ListImport.Result.NotText -> "Ese archivo no es de texto."
+                is ListImport.Result.Parsed -> {
+                    // De una vez, y sin las que se hayan añadido a mano mientras se leía la lista.
+                    val present = profile.webs.mapTo(HashSet()) { it.value.lowercase() }
+                    profile = profile.copy(webs = profile.webs + result.rules.filterNot { it.value.lowercase() in present })
+                    importSummary(result)
+                }
+            }
+        }
+    }
+
+    private fun importSummary(result: ListImport.Result.Parsed) = buildString {
+        if (result.rules.isEmpty()) append("No se añadió nada.")
+        else append("Se añadieron ${plural(result.rules.size, "entrada", "entradas")}; toca «Guardar» para aplicarlas.")
+        if (result.duplicates > 0) append(" Repetidas: ${result.duplicates}.")
+        if (result.rejected.isNotEmpty()) {
+            append(" No valen ${result.rejected.size} (muy cortas, mal escritas o ya cubiertas por el filtro adulto): ")
+            append(result.rejected.take(3).joinToString(", ") { it.take(30) })
+            append(if (result.rejected.size > 3) "…" else ".")
+        }
+        if (result.leftOut > 0) append(" Quedaron fuera ${result.leftOut}: caben ${ListImport.MAX_ENTRIES} por vez.")
+    }
 
     /** Añade un intervalo por cada día elegido. */
     fun addInterval(days: Set<DayOfWeek>, startMinute: Int, endMinute: Int) {
@@ -315,6 +383,15 @@ class ProfileEditViewModel(
         }
     }
 
+    /** E13: copia apagada de lo guardado (no de los cambios sin guardar). No debilita nada, así que no pasa por la guardia. */
+    fun duplicate(onDone: () -> Unit) {
+        val saved = original?.takeIf { it.kind == ProfileKind.NORMAL } ?: return
+        viewModelScope.launch {
+            repository.save(ProfileDuplicate.of(saved))
+            onDone()
+        }
+    }
+
     fun save(onDone: () -> Unit) {
         if (profile.title.isBlank()) return
         if (isEditLocked()) {
@@ -341,11 +418,14 @@ class ProfileEditViewModel(
             }
         }
         viewModelScope.launch {
-            repository.save(profile)
+            // El borrador es de cuando se abrió la ficha: la pausa (y lo demás que no se edita aquí) manda la guardada, o guardar la desharía o repondría.
+            repository.save(repository.get(profile.id)?.withEditableFieldsFrom(profile) ?: profile)
             onDone()
         }
     }
 }
+
+private const val IMPORT_TOO_BIG = "La lista es demasiado grande: como mucho ${ListImport.MAX_BYTES / 1024} KB."
 
 /** Formulario de Quick Block y Pomodoro. */
 class SessionViewModel(

@@ -21,6 +21,7 @@ export const NOTICE_KINDS = {
   // El resumen de bloqueos es ruidoso: empieza apagado y el compañero lo enciende si quiere.
   blocked: { label: "Cada vez que intenta abrir algo bloqueado (resumen cada 10 minutos)", on: false, text: "ha intentado abrir algo bloqueado", event: true },
   settings_attempt: { label: "Intenta entrar en los ajustes para desactivar la protección", on: true, text: "ha intentado entrar en los ajustes para desactivar la protección", event: true, gapMinutes: 10 },
+  pin_recovery: { label: "Olvida el PIN o el patrón de la app y pide un código al correo", on: true, text: "ha olvidado el PIN o el patrón de FocusGuard y ha pedido un código para recuperarlo", event: true, gapMinutes: 10 },
   uninstall_attempt: { label: "Intenta desinstalar la app", on: true, text: "ha intentado desinstalar la app", event: true, gapMinutes: 10 },
   protection_off: { label: "Se apaga la protección (accesibilidad, administrador del dispositivo…)", on: true, text: "ha apagado una protección", event: true, gapMinutes: 10 },
   panic: { label: "Usa el botón de pánico", on: true, text: "ha usado el botón de pánico y necesita apoyo", event: true, gapMinutes: 2 },

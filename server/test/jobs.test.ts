@@ -105,6 +105,19 @@ describe("push seguro", () => {
   });
 });
 
+describe("push caído al decidir", () => {
+  it("la decisión queda guardada y la página no muestra un fallo", async () => {
+    const { ana, device } = await withPartner(s);
+    const { requestId } = (await post(s, "/requests", { deviceId: device, actionType: 2003, summary: "x" }, ana.accessToken)).json() as { requestId: string };
+    const token = requestToken((await flushMail(s)).text);
+    s.push.notifyUser = async () => { throw new DOMException("sin respuesta", "TimeoutError"); };
+    const page = await form(s, `/r/${token}/approve`, {});
+    expect(page.statusCode).toBe(200);
+    expect(page.body).toContain("Has aprobado el cambio.");
+    expect((await getJson(s, `/requests/${requestId}`, ana.accessToken)).status).toBe("aprobada");
+  });
+});
+
 describe("registro sin tokens", () => {
   it("oculta los tokens de las direcciones de los enlaces", () => {
     expect(redactUrl("/r/abc123_-X/approve")).toBe("/r/[token]/approve");

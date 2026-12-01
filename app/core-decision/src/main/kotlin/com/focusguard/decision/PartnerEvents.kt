@@ -21,7 +21,7 @@ object PartnerEvents {
     /** Lo mismo repetido (alguien que insiste en abrir lo mismo o en los mismos ajustes) cuenta una vez cada tanto. Pánico y emergencia no se agrupan. */
     private fun gap(type: PartnerEventType): Duration? = when (type) {
         PartnerEventType.BLOCKED -> Duration.ofMinutes(5)
-        PartnerEventType.SETTINGS_ATTEMPT, PartnerEventType.UNINSTALL_ATTEMPT, PartnerEventType.PROTECTION_OFF -> Duration.ofMinutes(2)
+        PartnerEventType.SETTINGS_ATTEMPT, PartnerEventType.UNINSTALL_ATTEMPT, PartnerEventType.PROTECTION_OFF, PartnerEventType.PIN_RECOVERY -> Duration.ofMinutes(2)
         PartnerEventType.PANIC, PartnerEventType.EMERGENCY_UNLOCK, PartnerEventType.ICON_CHANGED, PartnerEventType.DNS_COUNTS, PartnerEventType.URGE_REPORT -> null
     }
 

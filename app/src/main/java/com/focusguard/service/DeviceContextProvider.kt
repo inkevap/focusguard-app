@@ -16,6 +16,7 @@ import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.focusguard.model.DeviceContext
@@ -32,7 +33,8 @@ class DeviceContextProvider(private val context: Context) {
     private var listener: LocationListener? = null
     private var lastLocation: Location? = null
     @Volatile private var cached = DeviceContext()
-    @Volatile private var cachedAtMs = 0L
+    /** Hora de la lectura guardada, desde el arranque del teléfono: no la mueve cambiar el reloj. Al principio no hay ninguna que valga. */
+    @Volatile private var cachedAtMs = -CACHE_MS
 
     private val permissions = PermissionChecker(context)
 
@@ -66,7 +68,7 @@ class DeviceContextProvider(private val context: Context) {
     }
 
     /** Lectura con caché corta: se consulta en cada cambio de ventana y no hace falta más precisión. */
-    fun current(nowMs: Long = System.currentTimeMillis()): DeviceContext {
+    fun current(nowMs: Long = SystemClock.elapsedRealtime()): DeviceContext {
         if (!cacheInvalidated && nowMs - cachedAtMs < CACHE_MS) return cached
         cacheInvalidated = false
         // Si el permiso de Bluetooth llegó después de crear el perfil, se empieza a seguir en cuanto está.
@@ -230,7 +232,7 @@ class DeviceContextProvider(private val context: Context) {
     fun bestLocation(): Location? {
         if (!hasLocationPermission) return null
         // Con las actualizaciones activas, una posición reciente evita consultar a cada proveedor.
-        lastLocation?.takeIf { listener != null && System.currentTimeMillis() - it.time < FRESH_LOCATION_MS }?.let { return it }
+        lastLocation?.takeIf { listener != null && SystemClock.elapsedRealtime() - it.elapsedRealtimeNanos / 1_000_000 < FRESH_LOCATION_MS }?.let { return it }
         val known = runCatching {
             listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.PASSIVE_PROVIDER)
                 .mapNotNull { locationManager.getLastKnownLocation(it) }

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { DAY, HttpError, limit, parse, schemas, type Deps } from "../http.js";
 
 const KEEP = 5;
+const KEEP_TOTAL = 10;
 const MAX_BYTES = 2_000_000;
 
 const latestQuery = z.object({ maxFormat: z.coerce.number().int().min(1).max(1000).optional() });
@@ -26,8 +27,13 @@ export function backupRoutes(app: FastifyInstance, deps: Deps) {
       // Las 5 últimas de cada formato: las copias nuevas no deben expulsar las que aún lee una app más antigua.
       await tx.query(
         `DELETE FROM backups WHERE user_id = $1 AND id NOT IN (
-           SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY format ORDER BY created_at DESC, id) AS n FROM backups WHERE user_id = $1) ranked WHERE n <= $2)`,
-        [req.userId, KEEP],
+           SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY format ORDER BY (id = $3) DESC, created_at DESC, id) AS n FROM backups WHERE user_id = $1) ranked WHERE n <= $2)`,
+        [req.userId, KEEP, row!.id],
+      );
+      // Y un tope por cuenta entre todos los formatos. La recién subida va la primera, así que nunca se borra.
+      await tx.query(
+        "DELETE FROM backups WHERE user_id = $1 AND id NOT IN (SELECT id FROM backups WHERE user_id = $1 ORDER BY (id = $2) DESC, created_at DESC, id LIMIT $3)",
+        [req.userId, row!.id, KEEP_TOTAL],
       );
       return row!.id;
     });

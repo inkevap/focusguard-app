@@ -87,6 +87,17 @@ describe("push por FCM", () => {
     expect(calls[0]!.body).toContain("assertion=");
   });
 
+  it("las peticiones a Google llevan límite de tiempo", async () => {
+    const userId = await userWithDevices();
+    const signals: unknown[] = [];
+    const { http } = fakeFetch(() => 200);
+    const spy = ((url: string, init: RequestInit) => (signals.push(init.signal), http(url, init))) as unknown as typeof fetch;
+    await new FcmPush(creds, s.deps.db, s.deps.now, spy).notifyUser(userId, { type: "partner_confirmed" });
+    // El token de acceso y un envío por cada uno de los dos dispositivos.
+    expect(signals).toHaveLength(3);
+    for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal);
+  });
+
   it("olvida el token de un dispositivo que FCM da por desconocido", async () => {
     const userId = await userWithDevices();
     const { http } = fakeFetch((t) => (t === "tok-a" ? 404 : 200));

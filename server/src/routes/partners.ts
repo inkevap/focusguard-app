@@ -2,16 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { createRequest, revokePartner } from "../approvals.js";
 import { DAY, HttpError, limit, parse, schemas, type Deps } from "../http.js";
-import { enqueueMail } from "../mailqueue.js";
-import { partnerInviteMail } from "../mails.js";
-import { issueToken } from "../tokens.js";
+import { inviteProblem, lockLivePartners, MAX_PARTNERS, sendInvite } from "../invites.js";
 import { getUser, requireVerifiedUser } from "../users.js";
-import { limitRequests } from "./requests.js";
-
-const INVITE_TTL_MS = 7 * DAY;
-
-/** Cuántos compañeros (aceptados o con invitación pendiente) puede tener una cuenta. */
-export const MAX_PARTNERS = 3;
 
 const inviteBody = z.object({ email: schemas.email });
 
@@ -24,24 +16,31 @@ export function partnerRoutes(app: FastifyInstance, deps: Deps) {
     const me = await requireVerifiedUser(db, req.userId, "Confirma tu correo antes de invitar a un compañero");
     if (body.email === me.email) throw new HttpError(400, "Tu compañero tiene que ser otra persona");
     const now = deps.now();
-    const created = await db.tx(async (tx) => {
-      // Se bloquea la cuenta para que dos invitaciones a la vez no se salten el tope.
-      await tx.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [req.userId]);
-      const [live] = await tx.query<{ n: number }>("SELECT count(*)::int AS n FROM partners WHERE user_id = $1 AND status <> 'revocado'", [req.userId]);
-      if ((live?.n ?? 0) >= MAX_PARTNERS) return "full" as const;
-      const rows = await tx.query<{ id: string }>(
-        "INSERT INTO partners (user_id, email, status, created_at) VALUES ($1,$2,'pendiente',$3) ON CONFLICT DO NOTHING RETURNING id",
-        [req.userId, body.email, now],
-      );
-      const id = rows[0]?.id;
-      if (!id) return null;
-      const token = await issueToken(tx, "partner_confirm", req.userId, INVITE_TTL_MS, now, id);
-      await enqueueMail(tx, partnerInviteMail(deps.config, body.email, me.email, token), now);
-      return id;
+    const outcome = await db.tx(async (tx) => {
+      const live = await lockLivePartners(tx, req.userId);
+      const accepted = live.some((p) => p.status === "aceptado");
+      // Mientras nadie haya aceptado, una sola invitación a la vez: si no, la segunda persona entraría sin que nadie lo aprobara.
+      if (!accepted && live.length && !live.some((p) => p.email === body.email)) {
+        throw new HttpError(409, "Ya hay una invitación pendiente. Cancélala o espera a que la acepte antes de invitar a otra persona.");
+      }
+      const problem = inviteProblem(live, body.email);
+      if (problem === "full") throw new HttpError(409, `Ya tienes ${MAX_PARTNERS} compañeros o invitaciones pendientes: quita uno antes de invitar a otro`);
+      if (problem) throw new HttpError(409, "Esa persona ya es tu compañera o tiene una invitación pendiente");
+      if (!accepted) return { invited: await sendInvite(deps, tx, req.userId, me.email, body.email, now) };
+      // Con alguien ya aceptado, añadir a otra persona lo aprueban ellos: si no, bastaría invitar a una cuenta propia para aprobarlo todo.
+      const [open] = await tx.query("SELECT 1 FROM requests WHERE user_id = $1 AND server_action = 'partner_add' AND status = 'pendiente' AND expires_at > $2", [req.userId, now]);
+      if (open) throw new HttpError(409, "Ya hay una solicitud pendiente para añadir a otro compañero");
+      const request = await createRequest(deps, tx, {
+        userId: req.userId,
+        deviceId: null,
+        origin: { serverAction: "partner_add" },
+        summary: `Añadir a ${body.email} como compañero de responsabilidad (podrá aprobar sus cambios)`,
+        detail: { email: body.email },
+      });
+      return { request };
     });
-    if (created === "full") throw new HttpError(409, `Ya tienes ${MAX_PARTNERS} compañeros o invitaciones pendientes: quita uno antes de invitar a otro`);
-    if (!created) throw new HttpError(409, "Esa persona ya es tu compañera o tiene una invitación pendiente");
-    return reply.code(201).send({ id: created, email: body.email, status: "pendiente" });
+    if (outcome.request) return reply.code(202).send({ requestId: outcome.request.id, status: "pendiente", expiresAt: outcome.request.expiresAt });
+    return reply.code(201).send({ id: outcome.invited, email: body.email, status: "pendiente" });
   });
 
   app.get("/partners", async (req) => {
@@ -81,7 +80,6 @@ export function partnerRoutes(app: FastifyInstance, deps: Deps) {
       await db.tx((tx) => revokePartner(tx, id, now));
       return reply.code(204).send();
     }
-    limitRequests(deps, req.userId);
     const [open] = await db.query("SELECT 1 FROM requests WHERE partner_id = $1 AND server_action = 'partner_remove' AND status = 'pendiente' AND expires_at > $2", [id, now]);
     if (open) throw new HttpError(409, "Ya hay una solicitud pendiente para quitar a tu compañero");
     const created = await db.tx((tx) =>

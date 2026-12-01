@@ -2,8 +2,10 @@ import type { Db } from "./db.js";
 import { DAY, type Deps } from "./http.js";
 import type { Mail } from "./mailer.js";
 
-// Debe coincidir con el índice parcial `attempts < 8` de la migración 2.
-const MAX_ATTEMPTS = 8;
+// Con la espera de abajo, 30 intentos cubren algo más de 24 horas sin SMTP.
+// Debe coincidir con el índice parcial `attempts < 30` de la migración 14.
+const MAX_ATTEMPTS = 30;
+const MAX_BACKOFF_MS = 60 * 60_000;
 const BATCH = 20;
 const CONCURRENCY = 5;
 // Un envío en curso se reserva este rato; si el proceso muere a medias, se reintenta después.
@@ -25,8 +27,8 @@ export async function enqueueMail(db: Db, mail: Mail, now: Date, opts: EnqueueOp
   );
 }
 
-/** Espera antes del siguiente intento: 1, 2, 4… minutos. */
-const backoffMs = (attempts: number) => 60_000 * 2 ** (attempts - 1);
+/** Espera antes del siguiente intento: 1, 2, 4… minutos, hasta 60. */
+const backoffMs = (attempts: number) => Math.min(60_000 * 2 ** (attempts - 1), MAX_BACKOFF_MS);
 
 type Row = { id: string; to_addr: string; subject: string; body: string; html: string | null; attempts: number };
 

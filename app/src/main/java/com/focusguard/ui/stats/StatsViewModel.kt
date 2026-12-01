@@ -18,6 +18,7 @@ import com.focusguard.decision.BlockStats
 import com.focusguard.decision.DayInsight
 import com.focusguard.decision.DayUsageDetail
 import com.focusguard.decision.Insights
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
@@ -88,7 +89,7 @@ class StatsViewModel(
             val days = (DAYS - 1 downTo 0).map { today.minusDays(it.toLong()) }
             // Revisitar la pestaña conserva el día que se estaba mirando.
             val shown = state.day?.takeIf { it in days } ?: today
-            val events = withContext(Dispatchers.IO) { blockLog.since(days.first().atStartOfDay(zone).toInstant()) }
+            val events = withContext(Dispatchers.IO) { blocksSince(days.first().atStartOfDay(zone).toInstant()) }
             update {
                 it.copy(
                     perDay = BlockStats.perDay(events, today, DAYS, zone),
@@ -147,8 +148,11 @@ class StatsViewModel(
     private suspend fun insightOf(detail: DayUsageDetail, day: LocalDate, zone: ZoneId): DayInsight {
         val start = day.atStartOfDay(zone).toInstant()
         val end = day.plusDays(1).atStartOfDay(zone).toInstant()
-        return Insights.day(detail.spans, blockLog.since(start), start.toEpochMilli(), end.toEpochMilli())
+        return Insights.day(detail.spans, blocksSince(start), start.toEpochMilli(), end.toEpochMilli())
     }
+
+    /** Los bloqueos guardados, sin los de apps que ahora se ignoran (A14). */
+    private suspend fun blocksSince(from: Instant) = blockLog.since(from).filter { it.target !in settings.ignoredApps.value }
 
     private companion object {
         const val DAYS = 7

@@ -107,9 +107,11 @@ export function linkPages(app: FastifyInstance, deps: Deps) {
   app.post("/r/:token/:decision", htmlRoute, async (req, reply) => {
     throttleAct(deps, req.ip);
     const { token, decision } = parse(decisionParams, req.params);
-    const outcome = await db.tx((tx) => resolveRequest(tx, token, decision, deps.now()));
+    const outcome = await db.tx((tx) => resolveRequest(deps, tx, token, decision));
     if (!outcome) return invalidLink(reply);
-    for (const requestId of outcome.requestIds) await deps.push.notifyUser(outcome.userId, { type: "request_resolved", requestId });
-    return sendPage(reply, 200, "Respuesta enviada", `<p>${decisions[decision].done} Ya puedes cerrar esta página.</p>`);
+    // A la vez: con el push caído, en fila se sumaría una espera por cada solicitud.
+    await Promise.all(outcome.requestIds.map((requestId) => deps.push.notifyUser(outcome.userId, { type: "request_resolved", requestId })));
+    const done = outcome.applied ? decisions[decision].done : "Lo has aprobado, pero el cambio ya no se podía aplicar: la solicitud queda cancelada.";
+    return sendPage(reply, 200, "Respuesta enviada", `<p>${done} Ya puedes cerrar esta página.</p>`);
   });
 }

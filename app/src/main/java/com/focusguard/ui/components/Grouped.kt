@@ -86,13 +86,14 @@ fun FgScreen(
     snackbar: SnackbarHostState? = null,
     actions: @Composable RowScope.() -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
+    backDescription: String = "Volver",
     content: LazyListScope.() -> Unit,
 ) {
     Scaffold(
         modifier = modifier,
         contentWindowInsets = WindowInsets(0),
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = { if (!large) FgTopBar(title, onBack = onBack, actions = actions) },
+        topBar = { if (!large) FgTopBar(title, onBack = onBack, backDescription = backDescription, actions = actions) },
         snackbarHost = { snackbar?.let { SnackbarHost(it) } },
         bottomBar = bottomBar,
     ) { padding ->

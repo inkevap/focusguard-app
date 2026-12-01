@@ -86,6 +86,50 @@ class AccountRepositoryTest {
         assertNull(store.deviceId)
     }
 
+    /** Como el servidor real: da un dispositivo nuevo solo si no se le manda uno. */
+    private fun serverThatNumbersDevices(): FakeTransport {
+        var created = 0
+        return FakeTransport { r ->
+            when {
+                r.url.endsWith("/auth/login") -> json(200, """{"accessToken":"a","refreshToken":"r"}""")
+                r.url.endsWith("/me") -> json(200, """{"email":"ana@example.com","emailVerified":true}""")
+                r.url.endsWith("/devices/register") -> {
+                    val sent = JSONObject(r.bodyText()).optString("deviceId")
+                    json(200, """{"deviceId":"${sent.ifEmpty { "d-${++created}" }}"}""")
+                }
+                else -> json(200, "{}")
+            }
+        }
+    }
+
+    @Test fun laMismaCuentaRecuperaSuDispositivoAlVolverAEntrar() = runBlocking {
+        val repo = repo(serverThatNumbersDevices())
+        repo.login("ana@example.com", "contraseña-larga")
+        repo.signOut()
+        assertNull(store.deviceId)
+        repo.login(" ANA@example.com ", "contraseña-larga")
+        assertEquals("d-1", store.deviceId)
+    }
+
+    @Test fun otraCuentaUsaOtroDispositivoYCadaUnaConservaElSuyo() = runBlocking {
+        val repo = repo(serverThatNumbersDevices())
+        repo.login("ana@example.com", "contraseña-larga")
+        repo.signOut()
+        repo.login("luis@example.com", "contraseña-larga")
+        assertEquals("d-2", store.deviceId)
+        repo.signOut()
+        repo.login("ana@example.com", "contraseña-larga")
+        assertEquals("d-1", store.deviceId)
+    }
+
+    @Test fun conLaSesionCaducadaOtraCuentaTampocoHeredaElDispositivo() = runBlocking {
+        val repo = repo(serverThatNumbersDevices())
+        repo.login("ana@example.com", "contraseña-larga")
+        store.expireSession()
+        repo.login("luis@example.com", "contraseña-larga")
+        assertEquals("d-2", store.deviceId)
+    }
+
     @Test fun sinRedElCierreDeSesionSeHaceIgual() = runBlocking {
         var online = true
         val repo = repo(FakeTransport { r ->

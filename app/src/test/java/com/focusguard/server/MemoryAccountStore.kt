@@ -8,10 +8,13 @@ class MemoryAccountStore : AccountStore {
         private set
     override var email: String? = null
         private set
-    override var deviceId: String? = null
-        private set
+    override val deviceId: String? get() = values[DeviceSlots.CURRENT]
+
+    private val values = HashMap<String, String?>()
+    private val devices = DeviceSlots({ values[it] }, { key, value -> values[key] = value })
 
     override fun saveSession(email: String?, accessToken: String, refreshToken: String) {
+        if (email != null) devices.switch(from = this.email, to = email)
         this.email = email
         saveTokens(accessToken, refreshToken)
     }
@@ -22,7 +25,7 @@ class MemoryAccountStore : AccountStore {
     }
 
     override fun saveDeviceId(id: String?) {
-        deviceId = id
+        values[DeviceSlots.CURRENT] = id
     }
 
     override val hasSession: Boolean get() = accessToken != null
@@ -35,7 +38,8 @@ class MemoryAccountStore : AccountStore {
     override fun clearSession() {
         accessToken = null
         refreshToken = null
+        devices.switch(from = email, to = null)
+        values.remove(DeviceSlots.CURRENT)
         email = null
-        deviceId = null
     }
 }

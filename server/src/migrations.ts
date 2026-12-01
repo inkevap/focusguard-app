@@ -256,6 +256,15 @@ const migrations: Migration[] = [
       ALTER TABLE mail_outbox ADD COLUMN html text;
     `,
   },
+  {
+    id: 14,
+    sql: `
+      -- La cola pasa de 8 a 30 intentos. Los que ya se habían abandonado siguen abandonados: no salen de golpe correos viejos.
+      UPDATE mail_outbox SET attempts = 30 WHERE attempts >= 8;
+      DROP INDEX mail_outbox_next;
+      CREATE INDEX mail_outbox_next ON mail_outbox(next_at) WHERE attempts < 30;
+    `,
+  },
 ];
 
 export async function migrate(db: Db): Promise<void> {

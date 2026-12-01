@@ -41,6 +41,7 @@
     <string name="lock_adult_detail">\n\nCoincidió con: %1$s.</string>
     <string name="lock_reason_adult">%1$s tiene contenido para adultos y el bloqueo de contenido adulto está activo.</string>
     <string name="lock_reason_embedded_browser">%1$s está enseñando una web dentro de la app, y los navegadores dentro de apps están bloqueados.</string>
+    <string name="lock_reason_unsupported_browser">%1$s es un navegador que FocusGuard no puede leer, y esos están bloqueados.</string>
     <string name="lock_reason_new_app">%1$s se instaló hace poco y sigue bloqueada para que no la uses por impulso.</string>
     <string name="lock_reason_admin">Desactivar el administrador o la accesibilidad de FocusGuard permitiría desinstalarla, así que pide permiso antes. Búscalo en Protección → Contra la desinstalación.</string>
     <string name="lock_reason_clock">La fecha y la hora están protegidas mientras haya aprobaciones activadas o el modo estricto.</string>

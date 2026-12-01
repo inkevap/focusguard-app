@@ -12,6 +12,8 @@ type Fetch = typeof fetch;
 
 const SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
+// Sin límite, un Google que no contesta deja colgada la petición que provoca el aviso (la página de aprobar).
+const TIMEOUT_MS = 10_000;
 
 const b64 = (data: string | Buffer) => Buffer.from(data).toString("base64url");
 
@@ -40,6 +42,7 @@ export class FcmPush implements Push {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${signature}` }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`FCM: no se obtuvo el token de acceso (${res.status})`);
     const body = (await res.json()) as { access_token: string; expires_in: number };
@@ -58,6 +61,7 @@ export class FcmPush implements Push {
           method: "POST",
           headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
           body: JSON.stringify({ message: { token: d.fcm_token, data, android: { priority: "high" } } }),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
         });
         // Token caducado o de una app desinstalada: se olvida para no insistir.
         if (res.status === 404 || res.status === 400) await this.db.query("UPDATE devices SET fcm_token = NULL WHERE id = $1 AND fcm_token = $2", [d.id, d.fcm_token]);

@@ -3,6 +3,7 @@ package com.focusguard.data
 import android.content.Context
 import com.focusguard.data.StrictRepository.Companion.exitMethodFromJson
 import com.focusguard.data.StrictRepository.Companion.toJson
+import com.focusguard.decision.ProfileLocks
 import com.focusguard.model.ExitMethod
 import com.focusguard.model.ExitRequest
 import com.focusguard.model.ProfileLock
@@ -18,7 +19,7 @@ import org.json.JSONObject
  * Candados de perfiles sueltos y la solicitud de quitarlos en curso, en preferencias privadas. No dependen del modo estricto.
  * shortcut: no viajan en la copia de seguridad ni en la sincronización; al restaurar en otro teléfono los perfiles quedan sin candado. Subir si hace falta que sobrevivan a un reinstalado.
  */
-class ProfileLockRepository(context: Context) {
+class ProfileLockRepository(context: Context, private val now: () -> Instant) {
 
     private val prefs = context.getSharedPreferences("profile_locks", Context.MODE_PRIVATE)
 
@@ -28,7 +29,11 @@ class ProfileLockRepository(context: Context) {
     private val _requests = MutableStateFlow(readRequests())
     val requests: StateFlow<Map<Long, ExitRequest>> = _requests.asStateFlow()
 
-    fun isLocked(profileId: Long) = profileId in _locks.value
+    /** Un candado con hora de fin ya pasada no cuenta. No se borra (si el reloj retrocediera volvería a valer); lo sustituye el siguiente. */
+    fun isLocked(profileId: Long) = _locks.value[profileId]?.let { ProfileLocks.isInForce(it, now()) } == true
+
+    /** ¿Hay algún perfil con candado puesto? */
+    fun anyLocked() = _locks.value.keys.any(::isLocked)
 
     fun lock(profileId: Long, lock: ProfileLock) {
         writeLocks(_locks.value + (profileId to lock))
@@ -54,7 +59,9 @@ class ProfileLockRepository(context: Context) {
     private fun writeLocks(value: Map<Long, ProfileLock>) {
         val array = JSONArray()
         value.forEach { (id, lock) ->
-            array.put(JSONObject().put("id", id).put("methods", JSONArray().also { m -> lock.exitMethods.forEach { m.put(it.toJson()) } }))
+            val item = JSONObject().put("id", id).put("methods", JSONArray().also { m -> lock.exitMethods.forEach { m.put(it.toJson()) } })
+            lock.until?.let { item.put("untilMs", it.toEpochMilli()) }
+            array.put(item)
         }
         prefs.edit().putString(KEY_LOCKS, array.toString()).apply()
         _locks.value = value
@@ -72,7 +79,10 @@ class ProfileLockRepository(context: Context) {
         (0 until array.length()).associate {
             val item = array.getJSONObject(it)
             val methods = item.getJSONArray("methods")
-            item.getLong("id") to ProfileLock((0 until methods.length()).map { i -> exitMethodFromJson(methods.getJSONObject(i)) })
+            item.getLong("id") to ProfileLock(
+                exitMethods = (0 until methods.length()).map { i -> exitMethodFromJson(methods.getJSONObject(i)) },
+                until = if (item.has("untilMs")) Instant.ofEpochMilli(item.getLong("untilMs")) else null,
+            )
         }
     }.getOrDefault(emptyMap())
 

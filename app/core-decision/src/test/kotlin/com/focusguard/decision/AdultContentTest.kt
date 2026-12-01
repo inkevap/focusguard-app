@@ -175,6 +175,28 @@ class AdultContentTest {
         assertEquals(2, reads)
     }
 
+    @Test fun unaMiradaFrenadaDiceCuantoEsperarParaRepetirla() {
+        val gate = AdultGate()
+        var texts = listOf("cargando")
+        gate(scan = true, nowMs = 0, gate = gate, texts = { texts })
+        assertNull(gate.retryInMs)
+        texts = screen
+        // El texto que cargó tarde llega dentro del intervalo: no se lee, pero hay que volver.
+        assertNull(gate(scan = true, nowMs = 1_000, gate = gate, texts = { texts }))
+        assertEquals(2_000L, gate.retryInMs)
+        assertEquals(AdultMatch.Kind.WORD, gate(scan = true, nowMs = 3_000, gate = gate, texts = { texts })?.kind)
+        assertNull(gate.retryInMs)
+    }
+
+    @Test fun losSondeosYLoQueNoSeLeeNoPidenRepetir() {
+        val gate = AdultGate()
+        gate(scan = true, nowMs = 0, gate = gate, texts = { listOf("limpia") })
+        gate(scan = false, nowMs = 1_000, gate = gate)
+        assertNull(gate.retryInMs)
+        gate(scan = true, nowMs = 1_000, gate = gate, enabled = false)
+        assertNull(gate.retryInMs)
+    }
+
     @Test fun unBloqueoNoSeRecuerdaParaLaPaginaSiguiente() {
         val gate = AdultGate()
         assertEquals(AdultMatch.Kind.WORD, gate(scan = true, nowMs = 0, gate = gate)?.kind)

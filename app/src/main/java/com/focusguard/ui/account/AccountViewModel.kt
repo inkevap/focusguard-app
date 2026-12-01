@@ -20,6 +20,7 @@ import com.focusguard.decision.PartnerPanel
 import com.focusguard.ui.askPartner
 import com.focusguard.server.HelpedInfo
 import com.focusguard.server.PartnerInfo
+import com.focusguard.server.PartnerInvite
 import com.focusguard.server.PartnerRemoval
 import com.focusguard.data.SettingsRepository
 import com.focusguard.server.ApiResult
@@ -179,8 +180,12 @@ class AccountViewModel(
     fun invitePartner(email: String) = run(
         check = if (!validEmail(email)) "Escribe el correo de tu compañero." else null,
         action = { partner.invite(email) },
-        success = "Invitación enviada. Tu compañero tiene que abrir el enlace del correo y aceptar.",
-    )
+    ) {
+        when (it) {
+            is PartnerInvite.Invited -> "Invitación enviada. Tu compañero tiene que abrir el enlace del correo y aceptar."
+            is PartnerInvite.NeedsApproval -> "Tu compañero tiene que aprobarlo: le llegó un correo."
+        }
+    }
 
     fun refreshPartner() = run(null, { refreshPartnerAndHelping() }, null)
 

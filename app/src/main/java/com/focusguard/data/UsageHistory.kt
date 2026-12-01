@@ -43,10 +43,13 @@ class UsageHistory(
     private val usageEvents: SystemUsageEvents,
     private val blockLog: BlockLog,
     private val dao: DayUsageDao,
+    private val settings: SettingsRepository,
 ) {
 
+    private data class Cached(val atMs: Long, val ignored: Set<String>, val overview: UsageOverview)
+
     @Volatile
-    private var cached: Pair<Long, UsageOverview>? = null
+    private var cached: Cached? = null
 
     /**
      * `null` si falta el acceso de uso. El resultado se reutiliza unos minutos (Estadísticas y el informe semanal lo piden seguidos);
@@ -54,21 +57,23 @@ class UsageHistory(
      */
     suspend fun overview(zone: ZoneId, refresh: Boolean = false): UsageOverview? = withContext(Dispatchers.IO) {
         val now = Instant.now()
-        cached?.takeIf { !refresh && now.toEpochMilli() - it.first < CACHE_MS }?.let { return@withContext it.second }
+        val ignored = settings.ignoredApps.value
+        cached?.takeIf { !refresh && it.ignored == ignored && now.toEpochMilli() - it.atMs < CACHE_MS }?.let { return@withContext it.overview }
         val today = now.atZone(zone).toLocalDate()
         val first = today.minusDays(WINDOW_DAYS - 1L)
         val events = usageEvents.between(first.atStartOfDay(zone).toInstant().toEpochMilli() - Insights.LOOKBACK_MS, now.toEpochMilli()) ?: return@withContext null
-        val blocksPerDay = blockLog.since(first.atStartOfDay(zone).toInstant()).groupingBy { it.at.atZone(zone).toLocalDate() }.eachCount()
+        val blocksPerDay = blockLog.since(first.atStartOfDay(zone).toInstant()).filter { it.target !in ignored }.groupingBy { it.at.atZone(zone).toLocalDate() }.eachCount()
         val stored = dao.since(first.toEpochDay()).associate { row ->
             val day = LocalDate.ofEpochDay(row.epochDay)
             day to DayFigures(day, row.usageMs, row.unlocks, blocksPerDay[day] ?: 0)
         }
-        val data = Insights.overview(events, blocksPerDay, stored, now, zone, setOf(context.packageName), usageEvents.unlocksSupported)
+        // shortcut: los totales ya guardados de días anteriores conservan las apps ignoradas desde entonces; guardar por app si molesta.
+        val data = Insights.overview(events, blocksPerDay, stored, now, zone, ignored + context.packageName, usageEvents.unlocksSupported)
         // Solo los días terminados (el de hoy aún cambia) y solo si mejoran lo guardado: un día cortado por el límite de lo que recuerda el
         // sistema da un total parcial. Lo viejo se borra para no guardar más de lo que se lee.
         dao.upsert(data.computed.filter { (stored[it.day]?.usageMs ?: -1L) < it.usageMs }.map { DayUsageEntity(it.day.toEpochDay(), it.usageMs, it.unlocks) })
         dao.deleteBefore(first.toEpochDay())
-        UsageOverview(data.trend, data.todayMs, data.dayChange, data.report).also { cached = now.toEpochMilli() to it }
+        UsageOverview(data.trend, data.todayMs, data.dayChange, data.report).also { cached = Cached(now.toEpochMilli(), ignored, it) }
     }
 
     /** El uso de [day] con los ratos en que hubo apps abiertas; `null` si falta el acceso de uso. */
@@ -77,7 +82,7 @@ class UsageHistory(
         val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val nowMs = System.currentTimeMillis()
         val events = usageEvents.between(start - Insights.LOOKBACK_MS, minOf(end, nowMs)) ?: return@withContext null
-        DayUsageCalculator.detail(events, start, end, nowMs, setOf(context.packageName))
+        DayUsageCalculator.detail(events, start, end, nowMs, settings.ignoredApps.value + context.packageName)
     }
 
     private companion object {

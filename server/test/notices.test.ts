@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkHeartbeats, sendBlockedDigests, sendDailyReports } from "../src/notices.js";
-import { advance, flushMail, form, linkToken, post, putDevice, register, registerVerified, relogin, requestToken, startServer, withPartner, type TestServer } from "./helpers.js";
+import { addPartner, advance, flushMail, form, linkToken, post, putDevice, register, registerVerified, relogin, requestToken, startServer, withPartner, type TestServer } from "./helpers.js";
 import { drainMailQueue } from "../src/mailqueue.js";
 
 let s: TestServer;
@@ -29,6 +29,15 @@ describe("eventos", () => {
     expect(mail!.subject).toContain("desinstalar");
     expect(mail!.text).toContain("Pixel de Ana");
     expect(mail!.text).toMatch(/\/prefs\?token=[\w-]+/);
+  });
+
+  it("pedir el código para recuperar el PIN tiene su propio aviso, sin decir que entró en los ajustes", async () => {
+    const { ana, device } = await withPartner(s);
+    await newMails();
+    expect((await sendEvents(ana.accessToken, device, [{ type: "pin_recovery" }])).statusCode).toBe(202);
+    const [mail] = await newMails();
+    expect(mail!.subject).toContain("ha olvidado el PIN o el patrón de FocusGuard y ha pedido un código para recuperarlo");
+    expect(mail!.text).not.toContain("ajustes para desactivar");
   });
 
   it("junta una ráfaga del mismo tipo en un solo correo", async () => {
@@ -153,6 +162,36 @@ describe("resumen de bloqueos", () => {
   });
 });
 
+describe("resumen de bloqueos con varios compañeros", () => {
+  const wantsDigest = (email: string) => s.deps.db.query(`UPDATE partners SET prefs = '{"blocked":true}' WHERE email = $1`, [email]);
+  const digestsTo = async (email: string) => {
+    await drainMailQueue(s.deps);
+    return s.mailer.outbox.filter((m) => m.to === email && m.subject.includes("bloqueado"));
+  };
+
+  it("no se atasca cuando uno enciende el resumen a mitad de la espera de otro", async () => {
+    const { ana, device } = await withPartner(s);
+    await addPartner(s, ana.accessToken, "marta@example.com");
+    await wantsDigest("luis@example.com");
+    await sendEvents(ana.accessToken, device, [{ type: "blocked", label: "a.com" }]);
+    expect(await sendBlockedDigests(s.deps)).toBe(1);
+
+    advance(s, 5 * 60_000);
+    await wantsDigest("marta@example.com");
+    await sendEvents(await relogin(s), device, [{ type: "blocked", label: "b.com" }]);
+    expect(await sendBlockedDigests(s.deps)).toBe(0);
+    let sent = 0;
+    for (let i = 0; i < 6; i++) {
+      advance(s, 5 * 60_000);
+      sent += await sendBlockedDigests(s.deps);
+    }
+    expect(sent).toBe(2);
+    expect(await digestsTo("marta@example.com")).toHaveLength(1);
+    expect(await digestsTo("luis@example.com")).toHaveLength(2);
+    expect(await s.deps.db.query("SELECT 1 FROM events WHERE NOT notified")).toHaveLength(0);
+  });
+});
+
 describe("latido", () => {
   it("avisa una vez cuando faltan 48 horas y se rearma con el siguiente latido", async () => {
     const { device } = await withPartner(s);
@@ -228,6 +267,21 @@ describe("informe diario", () => {
   });
 });
 
+describe("informe diario con varios compañeros", () => {
+  it("cada informe lleva solo los tipos que su destinatario tiene encendidos", async () => {
+    const { ana, device } = await withPartner(s);
+    await addPartner(s, ana.accessToken, "marta@example.com");
+    await s.deps.db.query(`UPDATE partners SET prefs = '{"panic":false}' WHERE email = 'luis@example.com'`);
+    await sendEvents(ana.accessToken, device, [{ type: "panic" }]);
+    s.clock.now = new Date("2026-01-01T12:00:00Z");
+    expect(await sendDailyReports(s.deps)).toBe(2);
+    await drainMailQueue(s.deps);
+    const reportTo = (to: string) => s.mailer.outbox.find((m) => m.to === to && m.subject.includes("Informe diario"))!.text;
+    expect(reportTo("marta@example.com")).toContain("botón de pánico");
+    expect(reportTo("luis@example.com")).not.toContain("botón de pánico");
+  });
+});
+
 describe("preferencias del compañero", () => {
   async function prefsLink() {
     const { ana, device, partnerId } = await withPartner(s);
@@ -266,7 +320,7 @@ describe("preferencias del compañero", () => {
 
   it("solo guarda las diferencias con los valores por defecto", async () => {
     const { token } = await prefsLink();
-    await savePrefs(token, ["panic", "settings_attempt", "uninstall_attempt", "protection_off", "emergency_unlock", "icon_changed", "dns_counts", "urge_report", "inactive", "daily_report"]);
+    await savePrefs(token, ["panic", "settings_attempt", "pin_recovery", "uninstall_attempt", "protection_off", "emergency_unlock", "icon_changed", "dns_counts", "urge_report", "inactive", "daily_report"]);
     expect((await s.deps.db.query("SELECT prefs FROM partners"))[0]!.prefs).toEqual({});
     await savePrefs(token, ["panic", "blocked"], { inactive_hours: "72", report_hour: "12" });
     const stored = (await s.deps.db.query("SELECT prefs FROM partners"))[0]!.prefs;
@@ -334,10 +388,7 @@ describe("totales de consultas DNS (D8)", () => {
 
   it("con dos compañeros, el total entra en el informe de los dos y no se gasta con el primero", async () => {
     const { ana, device } = await withPartner(s);
-    await post(s, "/partners", { email: "marta@example.com" }, ana.accessToken);
-    await drainMailQueue(s.deps);
-    const invite = s.mailer.outbox.filter((m) => m.to === "marta@example.com").at(-1)!;
-    await form(s, "/partners/confirm", { token: linkToken(invite.text) });
+    await addPartner(s, ana.accessToken, "marta@example.com");
     await newMails();
     await sendEvents(ana.accessToken, device, [dns("7,8")]);
     s.clock.now = new Date(Date.UTC(s.clock.now.getUTCFullYear(), s.clock.now.getUTCMonth(), s.clock.now.getUTCDate() + 1, 9));
@@ -348,6 +399,54 @@ describe("totales de consultas DNS (D8)", () => {
     for (const r of reports) expect(r.text).toContain("7 bloqueadas y 8 permitidas");
     // Ya recibieron los dos: el total no se repite.
     expect(await s.deps.db.query("SELECT 1 FROM events WHERE type = 'dns_counts' AND NOT reported")).toHaveLength(0);
+  });
+
+  /** Lleva el reloj al día `day` de enero a la hora dada, envía los informes y devuelve las consultas bloqueadas que leyó cada uno. */
+  async function dnsReportsAt(day: number, hour: number) {
+    s.clock.now = new Date(Date.UTC(2026, 0, day, hour, 30));
+    const before = s.mailer.outbox.length;
+    await sendDailyReports(s.deps);
+    await drainMailQueue(s.deps);
+    return Object.fromEntries(s.mailer.outbox.slice(before).map((m) => [m.to.split("@")[0], /DNS desde el último informe: (\d+) bloqueadas/.exec(m.text)?.[1] ?? null]));
+  }
+  const uncounted = () => s.deps.db.query("SELECT 1 FROM events WHERE type = 'dns_counts' AND NOT reported");
+
+  it("con horas de informe distintas, cada compañero recibe cada total una sola vez", async () => {
+    const { ana, device } = await withPartner(s);
+    await addPartner(s, ana.accessToken, "marta@example.com");
+    await s.deps.db.query(`UPDATE partners SET prefs = '{"report_hour":20}' WHERE email = 'marta@example.com'`);
+    await newMails();
+    await sendEvents(ana.accessToken, device, [dns("1,1")]);
+    expect(await dnsReportsAt(2, 8)).toEqual({ luis: "1" });
+    s.clock.now = new Date("2026-01-02T12:00:00Z");
+    await sendEvents(await relogin(s), device, [dns("2,2")]);
+    expect(await dnsReportsAt(2, 20)).toEqual({ marta: "3" });
+    expect(await dnsReportsAt(3, 8)).toEqual({ luis: "2" });
+    expect(await dnsReportsAt(3, 20)).toEqual({ marta: null });
+    expect(await uncounted()).toHaveLength(0);
+  });
+
+  it("si a un compañero no le llega su informe, al otro no se le repiten las cifras", async () => {
+    const { ana, device } = await withPartner(s);
+    await addPartner(s, ana.accessToken, "marta@example.com");
+    await newMails();
+    await sendEvents(ana.accessToken, device, [dns("5,5")]);
+    // El de Marta no sale: su turno de esos días ya figura como gastado.
+    const [marta] = await s.deps.db.query("SELECT id FROM partners WHERE email = 'marta@example.com'");
+    for (const day of ["02", "03"]) await s.deps.db.query("INSERT INTO notice_state (key, last_at) VALUES ($1,$2)", [`report:${marta!.id}:2026-01-${day}`, new Date(`2026-01-${day}T09:00:00Z`)]);
+    expect(await dnsReportsAt(2, 9)).toEqual({ luis: "5" });
+    expect(await dnsReportsAt(3, 9)).toEqual({ luis: null });
+    expect(await uncounted()).toHaveLength(1);
+  });
+
+  it("quien apagó los totales no impide marcarlos como contados", async () => {
+    const { ana, device } = await withPartner(s);
+    await addPartner(s, ana.accessToken, "marta@example.com");
+    await s.deps.db.query(`UPDATE partners SET prefs = '{"dns_counts":false,"report_hour":20}' WHERE email = 'marta@example.com'`);
+    await newMails();
+    await sendEvents(ana.accessToken, device, [dns("1,1")]);
+    expect(await dnsReportsAt(2, 8)).toEqual({ luis: "1" });
+    expect(await uncounted()).toHaveLength(0);
   });
 
   it("suma los totales de varios dispositivos y días dentro de las 24 horas, e ignora lo que no son dos números", async () => {

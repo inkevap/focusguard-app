@@ -103,6 +103,25 @@ class PartnerEventOutboxTest {
         assertTrue("panic" in delivered && "protection_off" in delivered)
     }
 
+    @Test fun unServidorSinElAvisoDeRecuperacionNoAtascaLaCola() = runBlocking {
+        val delivered = mutableListOf<String>()
+        val transport = FakeTransport { request ->
+            if ("pin_recovery" in request.bodyText()) {
+                json(400, """{"error":"Datos no válidos"}""")
+            } else {
+                delivered += request.bodyText()
+                json(202, """{"ok":true}""")
+            }
+        }
+        val outbox = outbox(transport)
+        // Los dos en el mismo lote: el servidor antiguo lo rechaza entero.
+        outbox.record(PartnerEventType.PIN_RECOVERY)
+        outbox.record(PartnerEventType.PANIC)
+        outbox.flush()
+        assertTrue(delivered.any { "panic" in it })
+        assertTrue(events.events.isEmpty())
+    }
+
     @Test fun siFallaLaRedAMitadDelUnoAUnoLoNoEnviadoSeQueda() = runBlocking {
         var sent = 0
         val transport = FakeTransport { request ->

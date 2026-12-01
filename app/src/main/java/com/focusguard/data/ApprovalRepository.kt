@@ -14,7 +14,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Modo de aprobación elegido y solicitudes pendientes, en preferencias privadas. */
-class ApprovalRepository(context: Context, private val clock: TrustedClock) : PartnerRequestStore {
+class ApprovalRepository(
+    context: Context,
+    private val clock: TrustedClock,
+    /** Hay algo que llevar al servidor: la solicitud nueva al compañero o, con null, retirar una sustituida. Es un gancho para no depender de quien envía. */
+    private val onPartnerWork: (ApprovalRequest?) -> Unit = {},
+) : PartnerRequestStore {
 
     private val prefs = context.getSharedPreferences("approvals", Context.MODE_PRIVATE)
     private val random = SecureRandom()
@@ -24,7 +29,7 @@ class ApprovalRepository(context: Context, private val clock: TrustedClock) : Pa
     )
     val mode: StateFlow<ApprovalMode> = _mode.asStateFlow()
 
-    private val _pending = MutableStateFlow(readPending())
+    private val _pending = MutableStateFlow(readList(KEY_PENDING))
     override val pending: StateFlow<List<ApprovalRequest>> = _pending.asStateFlow()
 
     /**
@@ -49,6 +54,7 @@ class ApprovalRepository(context: Context, private val clock: TrustedClock) : Pa
      * Crea la solicitud, o actualiza la que ya exista para la misma acción. Con [mode] se fuerza cómo se aprueba (el
      * compañero, por ejemplo) aunque el modo elegido por el usuario sea otro.
      */
+    @Synchronized
     fun create(actionKey: String, actionId: Int, payload: String? = null, mode: ApprovalMode? = null, holdByMode: Boolean = false): ApprovalRequest {
         // Solo se reutiliza una solicitud idéntica; si cambia el contenido empieza de cero (nueva espera).
         val request = Approvals.reusable(_pending.value, actionKey, payload)?.takeIf { mode == null || it.mode == mode } ?: ApprovalRequest(
@@ -62,26 +68,45 @@ class ApprovalRepository(context: Context, private val clock: TrustedClock) : Pa
             // La espera elegida (24 h, 72 h) corre antes de mandarle el correo al compañero, no después.
             sendAfter = if (holdByMode) clock.now().let { Approvals.partnerSendAfter(_mode.value, it) } else null,
         ).also { prefs.edit().putLong(KEY_NEXT_ID, it.id + 1).apply() }
+        val retired = Approvals.replacedOnServer(_pending.value, request)
+        retired.forEach(::addReplaced)
         write(_pending.value.filterNot { it.actionKey == actionKey } + request)
+        // Una solicitud al compañero tiene que salir se pida desde donde se pida: no depende de que la pantalla la mande.
+        if (retired.isNotEmpty()) onPartnerWork(null)
+        if (Approvals.awaitsSending(request)) onPartnerWork(request)
         return request
     }
 
+    override val replaced: List<ApprovalRequest> get() = readList(KEY_REPLACED)
+
+    @Synchronized
+    override fun addReplaced(request: ApprovalRequest) = writeList(KEY_REPLACED, replaced + request)
+
+    @Synchronized
+    override fun forgetReplaced(request: ApprovalRequest) = writeList(KEY_REPLACED, replaced.filterNot { it.id == request.id })
+
+    @Synchronized
     fun setBaseline(id: Long, baseline: Long) =
         write(_pending.value.map { if (it.id == id) it.copy(stepsBaseline = baseline) else it })
 
     /** Anota lo que el servidor dice de la solicitud que se mandó al compañero. */
+    @Synchronized
     override fun setRemote(id: Long, remoteId: String?, status: RemoteStatus) =
         write(_pending.value.map { if (it.id == id) it.copy(remoteId = remoteId ?: it.remoteId, remote = status) else it })
 
+    @Synchronized
     override fun remove(id: Long) = write(_pending.value.filterNot { it.id == id })
 
     private fun write(list: List<ApprovalRequest>) {
-        prefs.edit().putString(KEY_PENDING, JSONArray().also { array -> list.forEach { array.put(it.toJson()) } }.toString()).apply()
+        writeList(KEY_PENDING, list)
         _pending.value = list
     }
 
-    private fun readPending(): List<ApprovalRequest> = runCatching {
-        val array = JSONArray(prefs.getString(KEY_PENDING, "[]"))
+    private fun writeList(key: String, list: List<ApprovalRequest>) =
+        prefs.edit().putString(key, JSONArray().also { array -> list.forEach { array.put(it.toJson()) } }.toString()).apply()
+
+    private fun readList(key: String): List<ApprovalRequest> = runCatching {
+        val array = JSONArray(prefs.getString(key, "[]"))
         (0 until array.length()).map { requestFromJson(array.getJSONObject(it)) }
     }.getOrDefault(emptyList())
 
@@ -113,6 +138,7 @@ class ApprovalRepository(context: Context, private val clock: TrustedClock) : Pa
     private companion object {
         const val KEY_MODE = "mode"
         const val KEY_PENDING = "pending"
+        const val KEY_REPLACED = "replaced"
         const val KEY_NEXT_ID = "next_id"
     }
 }

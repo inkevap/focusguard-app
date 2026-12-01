@@ -162,8 +162,8 @@ class ApprovalsViewModel(
         if (current == ApprovalMode.NONE) {
             repository.setMode(newMode)
         } else {
-            // Con el modo parental, cambiar cómo se aprueba también lo aprueba el compañero.
-            val viaPartner = guard.parentalActive
+            // Con el modo parental o con esto protegido en su panel, cambiar cómo se aprueba también lo aprueba el compañero.
+            val viaPartner = guard.goesToPartner(ApprovalExecutor.KEY_APPROVAL_MODE)
             repository.create(ApprovalExecutor.KEY_APPROVAL_MODE, Approvals.ACTION_APPROVAL_MODE, newMode.name, if (viaPartner) ApprovalMode.PARTNER else null)
             if (viaPartner) syncPartner()
             message = "Solicitud creada: cambiar el modo de aprobación también necesita aprobación."

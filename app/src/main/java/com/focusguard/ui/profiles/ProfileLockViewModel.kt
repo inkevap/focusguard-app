@@ -20,6 +20,7 @@ import com.focusguard.model.StrictAction
 import com.focusguard.server.ApiResult
 import com.focusguard.service.DeviceContextProvider
 import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -40,6 +41,7 @@ class ProfileLockViewModel(
 
     /** Pone el candado. Devuelve un mensaje de error, o null si quedó puesto. */
     fun lock(profileId: Long, methods: List<ExitMethod>, newPin: String): String? {
+        if (repository.isLocked(profileId)) return ChangeGuard.PROFILE_LOCKED
         ProfileLocks.invalidReason(methods)?.let { return it }
         if (ExitMethod.Pin in methods && !strict.hasPin) {
             if (!StrictRepository.isValidPin(newPin)) return "Define un PIN de 4 a 8 dígitos."
@@ -50,8 +52,15 @@ class ProfileLockViewModel(
         return null
     }
 
+    /** E15: candado hasta la próxima vez que el reloj marque [minuteOfDay]. No sustituye a otro que siga puesto. */
+    fun lockUntil(profileId: Long, minuteOfDay: Int) {
+        if (repository.isLocked(profileId)) return
+        repository.lock(profileId, ProfileLocks.lockUntil(clock.now(), minuteOfDay, ZoneId.systemDefault()))
+    }
+
     /** Pide quitar el candado. Con el compañero entre los métodos, también le llega el correo para aprobarlo. */
     fun requestUnlock(profileId: Long) {
+        if (repository.locks.value[profileId]?.until != null) return
         repository.saveRequest(profileId, ExitRequest(StrictAction.Disable, clock.now()))
         if (!repository.needsPartner(profileId) || !guard.partnerLinked) return
         guard.requestStrictExit(ApprovalExecutor.profileUnlock(profileId), Approvals.ACTION_PROFILE_UNLOCK)

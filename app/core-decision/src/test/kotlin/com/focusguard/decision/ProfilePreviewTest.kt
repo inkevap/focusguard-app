@@ -78,7 +78,7 @@ class ProfilePreviewTest {
         val nowMs = now.toEpochMilli()
         val usage = ProfileUsage(periodStartMs = start, timeMs = 12 * 60_000L)
         assertEquals(LimitProgress(LimitKind.TIME, 12, 30, exhausted = false), ProfilePreview.limitProgress(limit, usage, nowMs, local, zone = zone))
-        assertEquals(LimitProgress(LimitKind.TIME, 0, 30, exhausted = false), ProfilePreview.limitProgress(limit, usage.copy(periodStartMs = start - 1), nowMs, local, zone = zone))
+        assertEquals(LimitProgress(LimitKind.TIME, 0, 30, exhausted = false), ProfilePreview.limitProgress(limit, usage.copy(periodStartMs = start - 86_400_000), nowMs, local, zone = zone))
         assertEquals(LimitProgress(LimitKind.TIME, 0, 30, exhausted = false), ProfilePreview.limitProgress(limit, null, nowMs, local, zone = zone))
         assertEquals(true, ProfilePreview.limitProgress(limit, usage.copy(timeMs = 31 * 60_000L), nowMs, local, zone = zone).exhausted)
     }

@@ -3,6 +3,11 @@ package com.focusguard.ui.habits
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -23,6 +28,7 @@ import com.focusguard.decision.Reminders
 import com.focusguard.ui.components.FgActionRow
 import com.focusguard.ui.components.FgCell
 import com.focusguard.ui.components.FgGroup
+import com.focusguard.ui.icons.FgIcons
 import com.focusguard.ui.components.FgNote
 import com.focusguard.ui.components.FgRow
 import com.focusguard.ui.components.FgScreen
@@ -71,6 +77,7 @@ internal fun HabitsContent(
 ) {
     var page by rememberSaveable { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<Reminder?>(null) }
     SubPageHost(
         page = page,
         onBack = { page = null },
@@ -90,6 +97,9 @@ internal fun HabitsContent(
                             FgRow(
                                 reminder.text, subtitle = formatMinutes(reminder.minuteOfDay), value = if (reminder.enabled) null else "Apagado",
                                 onClick = { page = PAGE_REMINDER + reminder.id },
+                                trailing = {
+                                    IconButton(onClick = { deleting = reminder }) { Icon(FgIcons.Delete, contentDescription = "Borrar ${reminder.text}") }
+                                },
                             )
                         }
                         if (reminders.size < Reminders.MAX) {
@@ -140,6 +150,15 @@ internal fun HabitsContent(
             selected = nudge.apps,
             onConfirm = { onNudge(nudge.copy(apps = it)); picking = false },
             onDismiss = { picking = false },
+        )
+    }
+    deleting?.let { reminder ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("¿Borrar «${reminder.text}»?") },
+            text = { Text("Dejará de avisarte a las ${formatMinutes(reminder.minuteOfDay)}.") },
+            confirmButton = { TextButton(onClick = { deleting = null; onDelete(reminder.id) }) { Text("Borrar", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } },
         )
     }
 }

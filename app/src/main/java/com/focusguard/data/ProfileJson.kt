@@ -40,6 +40,7 @@ object ProfileJson {
         })
         profile.pausedUntil?.let { put("pausedUntilMs", it.toEpochMilli()) }
         profile.activeUntil?.let { put("activeUntilMs", it.toEpochMilli()) }
+        profile.addNewAppsSince?.let { put("addNewAppsSinceMs", it.toEpochMilli()) }
         profile.limit?.let {
             put("limit", JSONObject().put("kind", it.kind.name).put("amount", it.amount).put("period", it.period.name).put("scope", it.scope.name))
         }
@@ -81,6 +82,7 @@ object ProfileJson {
         } ?: emptyList(),
         pausedUntil = if (json.has("pausedUntilMs")) Instant.ofEpochMilli(json.getLong("pausedUntilMs")) else null,
         activeUntil = if (json.has("activeUntilMs")) Instant.ofEpochMilli(json.getLong("activeUntilMs")) else null,
+        addNewAppsSince = if (json.has("addNewAppsSinceMs")) Instant.ofEpochMilli(json.getLong("addNewAppsSinceMs")) else null,
         limit = json.optJSONObject("limit")?.let {
             UsageLimit(
                 LimitKind.valueOf(it.getString("kind")), it.getInt("amount"), LimitPeriod.valueOf(it.getString("period")),

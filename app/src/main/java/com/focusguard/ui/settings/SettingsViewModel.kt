@@ -233,23 +233,49 @@ class SettingsViewModel(
         }
     }
 
+    /** La entrada de la app es con patrón; si no, con PIN. */
+    val usesPattern: Boolean get() = strict.hasPattern
+
     /**
      * Activa el PIN de la app. Si ya hay PIN, pide el actual para cambiarlo.
      * Devuelve un mensaje de error o null si todo fue bien.
      */
-    fun enableAppPin(newPin: String, currentPin: String): String? {
+    fun enableAppPin(newPin: String, currentPin: String, currentPattern: List<Int>): String? {
         if (strict.hasPin && !strict.verifyPin(currentPin)) return "El PIN actual no es correcto."
+        // Sin PIN todavía pero con patrón: cambiar de uno a otro pide el patrón.
+        if (!strict.hasPin && strict.hasPattern && !strict.verifyPattern(currentPattern)) return "El patrón actual no es correcto."
         if (newPin.isNotBlank() && !strict.setPin(newPin)) return "El PIN debe tener de 4 a 8 dígitos."
         if (!strict.hasPin) return "Define un PIN de 4 a 8 dígitos."
+        strict.clearPattern()
         settings.setAppPinEnabled(true)
         return null
     }
 
-    fun disableAppPin(currentPin: String): String? {
-        if (!strict.verifyPin(currentPin)) return "El PIN no es correcto."
+    /** Pone o cambia el patrón de entrada. Pide lo que abre la app ahora: el patrón actual o, si no lo hay, el PIN. No toca el PIN. */
+    fun enableAppPattern(dots: List<Int>, currentPin: String, currentPattern: List<Int>): String? {
+        if (strict.hasPattern) {
+            if (!strict.verifyPattern(currentPattern)) return "El patrón actual no es correcto."
+        } else if (strict.hasPin && !strict.verifyPin(currentPin)) {
+            return "El PIN actual no es correcto."
+        }
+        if (!strict.setPattern(dots)) return "El patrón debe unir al menos 4 puntos."
+        settings.setAppPinEnabled(true)
+        return null
+    }
+
+    /** Quita el bloqueo de entrada, con lo que la abre ahora. */
+    fun disableAppPin(currentPin: String, currentPattern: List<Int>): String? {
+        if (strict.hasPattern) {
+            if (!strict.verifyPattern(currentPattern)) return "El patrón no es correcto."
+        } else if (!strict.verifyPin(currentPin)) {
+            return "El PIN no es correcto."
+        }
         settings.setAppPinEnabled(false)
+        strict.clearPattern()
         return null
     }
 
     fun verifyPin(pin: String) = strict.verifyPin(pin)
+
+    fun verifyPattern(dots: List<Int>) = strict.verifyPattern(dots)
 }

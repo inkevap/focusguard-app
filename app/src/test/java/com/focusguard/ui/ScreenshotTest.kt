@@ -388,9 +388,9 @@ class ScreenshotTest {
 
     @Test fun ayuda() = paparazzi.snapshot { FocusGuardTheme(darkTheme = false) { HelpScreen(onBack = {}, onOpen = {}) } }
 
-    @Test fun ayudaBuscando() = paparazzi.snapshot { FocusGuardTheme(darkTheme = false) { HelpScreen(onBack = {}, onOpen = {}, topicId = "temporizador-ayudame") } }
+    @Test fun ayudaBuscando() = paparazzi.snapshot { FocusGuardTheme(darkTheme = false) { HelpScreen(onBack = {}, onOpen = {}, topicId = "dormir-ayudame") } }
 
-    @Test fun pin() = paparazzi.snapshot { FocusGuardTheme(darkTheme = false) { PinGateScreen({ false }, {}) } }
+    @Test fun pin() = paparazzi.snapshot { FocusGuardTheme(darkTheme = false) { PinGateScreen(usesPattern = false, verifyPin = { false }, verifyPattern = { false }, onUnlock = {}, onForgot = {}) } }
 
     private val fixedNow = Instant.parse("2026-10-27T10:00:00Z")
 

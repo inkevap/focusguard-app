@@ -38,5 +38,5 @@ object LimitEvaluator {
         zone: ZoneId = ZoneId.systemDefault(),
     ): Boolean =
         if (limit.kind == LimitKind.CONTINUOUS) nowMs - usage.lastActiveMs < UsageAccumulator.CONTINUOUS_GAP_MS
-        else usage.periodStartMs == Periods.startMs(limit.period, now, dayStartMinute, zone)
+        else Periods.samePeriod(usage.periodStartMs, Periods.startMs(limit.period, now, dayStartMinute, zone), nowMs, limit.period)
 }

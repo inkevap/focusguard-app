@@ -4,6 +4,7 @@ import com.focusguard.model.ExitMethod
 import com.focusguard.model.LockStyle
 import com.focusguard.model.Profile
 import com.focusguard.model.StrictConfig
+import java.time.Instant
 
 /** Los ajustes que viajan en una copia. `null` en un campo opcional = la copia no lo traía. */
 data class BackupSettings(
@@ -59,6 +60,13 @@ data class RestorePlan(
  * Los perfiles de la copia se añaden siempre como nuevos (eso lo hace quien aplica el plan).
  */
 object RestorePolicy {
+
+    /**
+     * Un perfil de una copia tal como entra: nuevo, sin pausa y, si añade las apps nuevas, contando desde [now]. Con la fecha de la copia,
+     * en un teléfono recién estrenado todas sus apps serían «nuevas».
+     */
+    fun imported(profile: Profile, now: Instant): Profile =
+        profile.copy(id = 0, pausedUntil = null, addNewAppsSince = profile.addNewAppsSince?.let { now })
     fun plan(incoming: BackupSnapshot, current: RestoreState): RestorePlan {
         val settings = incoming.settings
         val strict = incoming.strict?.takeIf { current.strict == StrictConfig() }?.copy(pausedUntil = null)

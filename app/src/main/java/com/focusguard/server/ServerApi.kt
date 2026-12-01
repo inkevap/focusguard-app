@@ -1,5 +1,6 @@
 package com.focusguard.server
 
+import com.focusguard.data.Dataset
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import com.focusguard.model.PartnerEvent
@@ -96,6 +97,12 @@ sealed interface PartnerRemoval {
     class NeedsApproval(val requestId: String) : PartnerRemoval
 }
 
+/** Resultado de invitar: la invitación salió, o antes tiene que aprobarla un compañero que ya aceptó. */
+sealed interface PartnerInvite {
+    data class Invited(val partner: PartnerInfo) : PartnerInvite
+    class NeedsApproval(val requestId: String) : PartnerInvite
+}
+
 /**
  * Cliente de la API del servidor (`docs/BACKEND.md`). Guarda la sesión en [AccountStore] y, si el servidor responde 401 a una
  * petición con sesión, renueva el token de acceso con el de refresco y repite la petición una vez. Si el refresco ya no vale,
@@ -144,8 +151,11 @@ class ServerApi(
         (0 until array.length()).map { array.getJSONObject(it).let { h -> HelpedInfo(h.getString("id"), h.getString("email"), h.optBoolean("mutual"), h.optInt("pending")) } }
     }
 
-    suspend fun invitePartner(email: String): ApiResult<PartnerInfo> =
-        call("POST", "/partners", JSONObject().put("email", email.trim()), signedIn = true).read { PartnerInfo(it.getString("id"), it.getString("email"), accepted = false) }
+    suspend fun invitePartner(email: String): ApiResult<PartnerInvite> =
+        call("POST", "/partners", JSONObject().put("email", email.trim()), signedIn = true).read {
+            if (it.has("requestId")) PartnerInvite.NeedsApproval(it.getString("requestId"))
+            else PartnerInvite.Invited(PartnerInfo(it.getString("id"), it.getString("email"), accepted = false))
+        }
 
     suspend fun removePartner(id: String): ApiResult<PartnerRemoval> =
         call("DELETE", "/partners/$id", null, signedIn = true).read { if (it.has("requestId")) PartnerRemoval.NeedsApproval(it.getString("requestId")) else PartnerRemoval.Done }
@@ -187,6 +197,25 @@ class ServerApi(
             fun strings(key: String) = json.getJSONArray(key).let { a -> (0 until a.length()).map { a.getString(it) } }
             ListChanges(json.getLong("version"), json.getBoolean("full"), strings("added"), strings("removed"))
         }
+
+    // ---- Identificadores y categorías (públicos, sin cuenta) ----
+
+    /** El servidor al que se habla ahora; null si no hay ninguno configurado. */
+    val serverUrl: String? get() = baseUrl()
+
+    /** El documento [name] si su versión no es [since]; con la misma, viene sin contenido. */
+    suspend fun dataset(name: String, since: Long): ApiResult<Dataset> =
+        call("GET", "/$name?since=$since", null, signedIn = false).read { json ->
+            Dataset(json.getLong("version"), if (json.optBoolean("unchanged")) null else json.get("content").toString())
+        }
+
+    // ---- Recuperar el PIN o patrón (H9) ----
+
+    /** Manda un código de un solo uso al correo confirmado de la cuenta. */
+    suspend fun requestPinCode(): ApiResult<Unit> = callUnit("POST", "/recovery/pin-code", JSONObject(), signedIn = true)
+
+    suspend fun verifyPinCode(code: String): ApiResult<Unit> =
+        callUnit("POST", "/recovery/pin-code/verify", JSONObject().put("code", code), signedIn = true)
 
     // ---- Reportar un bloqueo erróneo (B10) ----
 

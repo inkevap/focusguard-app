@@ -55,8 +55,10 @@ Teléfonos sin servicios de Google (Huawei recientes, algunos con ROM propias) n
 La base está en el volumen `db-data`. Una copia diaria mínima:
 
 ```
-docker compose exec -T db pg_dump -U focusguard focusguard | gzip > copia-$(date +%F).sql.gz
+set -o pipefail; f=copia-$(date +%F).sql.gz; docker compose exec -T db pg_dump -U focusguard focusguard | gzip > "$f" || { rm -f "$f"; echo "Falló la copia" >&2; false; }
 ```
+
+Usa `bash` (en una tarea programada, `SHELL=/bin/bash` y escribe `\%` en vez de `%`). Con `pipefail`, si `pg_dump` falla se borra el fichero a medias en vez de dejar una copia que parece buena.
 
 Para subirla cifrada a una nube, usa [rclone](https://rclone.org) con un remoto `crypt` sobre tu proveedor. Guarda **una copia del fichero de configuración de rclone fuera del servidor**: sin sus claves, las copias de la nube no se pueden leer. Prueba una restauración al menos una vez.
 

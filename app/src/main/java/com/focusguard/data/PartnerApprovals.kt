@@ -21,6 +21,13 @@ interface PartnerRequestStore {
     fun setRemote(id: Long, remoteId: String?, status: RemoteStatus)
 
     fun remove(id: Long)
+
+    /** Solicitudes sustituidas o canceladas que siguen vivas en el servidor: hay que retirarlas. */
+    val replaced: List<ApprovalRequest> get() = emptyList()
+
+    fun addReplaced(request: ApprovalRequest) = Unit
+
+    fun forgetReplaced(request: ApprovalRequest) = Unit
 }
 
 /** Estados en los que el compañero ya respondió. */
@@ -39,22 +46,48 @@ class PartnerApprovals(
     private val lock = Mutex()
 
     /** Solicitudes que el servidor rechazó al enviarlas (no por falta de red): no se reintentan solas cada pocos segundos. */
-    private val refused = mutableSetOf<Long>()
+    private val refused = mutableMapOf<Long, ApiResult.Failure>()
 
     /** Envía las que faltan y actualiza las que esperan. Devuelve el primer error que no sea de conexión, para mostrarlo. */
     suspend fun sync(): ApiResult<Unit> = lock.withLock {
         var failure: ApiResult.Failure? = null
+        // Antes de mandar nada se retiran las sustituidas, para que sus enlaces dejen de valer.
+        retireReplaced()
         for (request in store.pending.value.filter { it.mode == ApprovalMode.PARTNER }) {
             val result = when {
                 // Una solicitud con espera previa no sale hasta que pase (así el compañero no recibe el correo antes de tiempo).
-                request.remoteId == null -> if (request.id in refused || request.sendAfter?.isAfter(now()) == true) ApiResult.Ok(Unit) else send(request)
+                request.remoteId == null -> refused[request.id] ?: if (isWaitingItsTime(request)) ApiResult.Ok(Unit) else send(request)
                 request.remote == RemoteStatus.WAITING -> refresh(request)
                 else -> ApiResult.Ok(Unit)
             }
             if (result is ApiResult.Failure && failure == null && result.error != ApiError.Offline) failure = result
         }
+        // Y las que se sustituyeron mientras salían.
+        retireReplaced()
         failure ?: ApiResult.Ok(Unit)
     }
+
+    /** Retira del servidor las sustituidas. Sin conexión, con el servidor caído o la sesión caducada se guardan para otra vez. */
+    private suspend fun retireReplaced() {
+        for (old in store.replaced) {
+            val result = cancel(old)
+            val later = result is ApiResult.Failure && (result.error.retryable || result.error == ApiError.SessionExpired)
+            // Cualquier otro rechazo (ya respondida, caducada, de otra cuenta) no cambia por insistir.
+            if (!later) store.forgetReplaced(old)
+        }
+    }
+
+    /**
+     * ¿Queda algo por mandar al servidor que ya podría salir? Hace falta preguntarlo aparte: [sync] responde bien aunque no haya conexión.
+     * No cuentan las que el servidor rechazó ni las que aún esperan su hora.
+     */
+    fun hasUnsent(): Boolean = store.replaced.isNotEmpty() ||
+        store.pending.value.any { Approvals.awaitsSending(it) && it.id !in refused && !isWaitingItsTime(it) }
+
+    /** ¿Sigue la solicitud [id] sin salir porque aún no es su hora? */
+    fun isHeld(id: Long): Boolean = store.pending.value.any { it.id == id && Approvals.awaitsSending(it) && isWaitingItsTime(it) }
+
+    private fun isWaitingItsTime(request: ApprovalRequest) = request.sendAfter?.isAfter(now()) == true
 
     /** Como [sync], y dice si alguna solicitud pasó a aprobada o rechazada con esa consulta (para avisar al usuario, que no la está mirando). */
     suspend fun syncReportingResolved(): Boolean {
@@ -67,8 +100,15 @@ class PartnerApprovals(
         val deviceId = account.deviceId ?: return ApiResult.Failure(ApiError.Http(0, "Este teléfono aún no está registrado en tu cuenta."))
         // El compañero solo ve qué quieres hacer, no el contenido del cambio.
         return api.createRequest(deviceId, request.actionId, Approvals.describe(request.actionKey))
-            .map { store.setRemote(request.id, it, RemoteStatus.WAITING) }
-            .also { if (it is ApiResult.Failure && !it.error.retryable && it.error != ApiError.SessionExpired) refused += request.id }
+            .map { remoteId ->
+                if (store.pending.value.any { it.id == request.id }) {
+                    store.setRemote(request.id, remoteId, RemoteStatus.WAITING)
+                } else {
+                    // Se sustituyó o se canceló mientras salía: en el servidor no puede quedarse viva.
+                    store.addReplaced(request.copy(remoteId = remoteId, remote = RemoteStatus.WAITING))
+                }
+            }
+            .also { if (it is ApiResult.Failure && !it.error.retryable && it.error != ApiError.SessionExpired) refused[request.id] = it }
     }
 
     private suspend fun refresh(request: ApprovalRequest): ApiResult<Unit> {

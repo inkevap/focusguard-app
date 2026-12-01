@@ -17,7 +17,7 @@ Necesitas un VPS con Docker y Docker Compose, un dominio y los puertos 80 y 443 
 4. **Arranque:** `docker compose up -d --build`. La primera vez migra la base (migraciones 1 a 12) y publica las listas; tarda hasta un minuto.
 5. **Comprobar:** `curl https://focusguard.midominio.com/health` debe responder `ok`, y `docker compose ps` debe dejar todo en `healthy`/`running`.
 6. **Panel de AdGuard Home:** solo desde el VPS: `ssh -L 3001:localhost:3001 usuario@vps` y abre `http://localhost:3001` (ver `dns/README.md`).
-7. **Copias:** la base está en el volumen `db-data`. Copia diaria: `docker compose exec -T db pg_dump -U focusguard focusguard | gzip > copia-$(date +%F).sql.gz`, y guárdala fuera del VPS.
+7. **Copias:** la base está en el volumen `db-data`. Copia diaria: `set -o pipefail; f=copia-$(date +%F).sql.gz; docker compose exec -T db pg_dump -U focusguard focusguard | gzip > "$f" || { rm -f "$f"; echo "Falló la copia" >&2; false; }`, y guárdala fuera del VPS. Usa `bash`: con `pipefail`, si `pg_dump` falla se borra el fichero a medias en vez de dejar una copia que parece buena.
 8. **Actualizar:** `git pull && docker compose up -d --build`.
 
 ### Sin dominio propio (solo la IP del VPS)

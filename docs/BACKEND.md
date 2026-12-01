@@ -35,7 +35,7 @@ Cuenta y dispositivo
 - `DELETE /devices/:id/push-token` (olvida el token de push del dispositivo; se llama al cerrar sesión)
 
 Compañero
-- `POST /partners` (invita; envía correo de confirmación)
+- `POST /partners` `{email}` (invita; envía correo de confirmación y responde 201 `{id, email, status: "pendiente"}`). Mientras nadie haya aceptado solo puede haber una invitación pendiente (409 para otra persona). Con algún compañero aceptado, añadir otro necesita aprobación: no se crea nada todavía, se pide permiso a quienes ya aceptaron (solicitud `partner_add`) y responde 202 `{requestId, status: "pendiente", expiresAt}`; solo una pendiente a la vez. Al aprobarse se envía la invitación; si en ese momento ya no se puede (tope, correo ya invitado o sin compañeros aceptados), la solicitud queda `cancelada` y no se invita a nadie.
 - `GET /partners/confirm?token=` (el compañero acepta)
 - `DELETE /partners/{id}` (requiere aprobación si hay compañero activo)
 
@@ -53,7 +53,7 @@ Eventos y avisos
 Datos
 - `GET /blocklists?since=` (descarga incremental)
 - `GET /selectors?since=`
-- `POST /backups`, `GET /backups/latest`, `DELETE /backups`
+- `POST /backups`, `GET /backups/latest`, `DELETE /backups` (se guardan las 5 últimas de cada formato y, como mucho, 10 por cuenta)
 
 ## 4. Flujo de una aprobación
 
@@ -65,7 +65,7 @@ Datos
 6. El teléfono consulta `GET /requests/{id}`; si está aprobada, aplica la acción. Si el teléfono está sin conexión, la consulta al volver a tenerla.
 7. La acción aprobada se aplica una sola vez; el servidor marca la solicitud como consumida.
 
-Seguridad: los tokens son aleatorios de 128 bits o más, caducan, se guardan con hash y solo valen una vez. Limitar a 3 solicitudes por usuario cada 24 h y a 20 por IP por hora.
+Seguridad: los tokens son aleatorios de 128 bits o más, caducan, se guardan con hash y solo valen una vez. Limitar a 5 solicitudes por usuario cada 24 h (incluidas las de quitar o añadir compañero; las peticiones rechazadas por validación no gastan cupo) y a 20 por IP por hora en `POST /requests`. El inicio de sesión admite 30 intentos por IP, 10 por correo desde una misma IP y 100 por correo en total, cada hora. Pedir el restablecimiento de contraseña admite 10 por IP, 3 por correo desde una misma IP y 10 por correo en total, cada hora, exista o no la cuenta.
 
 ## 5. Correos
 

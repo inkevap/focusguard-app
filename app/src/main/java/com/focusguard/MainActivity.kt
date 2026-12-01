@@ -14,6 +14,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -27,6 +29,8 @@ import com.focusguard.model.BlockReason
 import com.focusguard.ui.OnboardingScreen
 import com.focusguard.ui.OnboardingViewModel
 import com.focusguard.ui.PinGateScreen
+import com.focusguard.ui.PinRecoveryScreen
+import com.focusguard.ui.PinRecoveryViewModel
 import com.focusguard.ui.Routes
 import com.focusguard.ui.settings.SettingsViewModel
 import com.focusguard.ui.theme.FocusGuardTheme
@@ -79,11 +83,34 @@ class MainActivity : ComponentActivity() {
                 val onboardingNeeded by onboarding.needed.collectAsState()
                 val pinRequired by settingsViewModel.appPinEnabled.collectAsState()
                 var unlocked by remember { mutableStateOf(false) }
-                // Al salir de la app se vuelve a pedir el PIN.
-                LifecycleEventEffect(Lifecycle.Event.ON_STOP) { unlocked = false }
+                val recovery: PinRecoveryViewModel = koinViewModel()
+                // Sobrevive a salir a leer el correo con el código.
+                var forgot by rememberSaveable { mutableStateOf(false) }
+                val enter = {
+                    forgot = false
+                    recovery.leave()
+                    unlocked = true
+                }
+                // Al salir de la app se vuelve a pedir el PIN (y un código ya comprobado deja de valer; girar la pantalla no es salir).
+                LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+                    unlocked = false
+                    if (!isChangingConfigurations) recovery.leave()
+                }
 
+                // Guarda dónde estaba el usuario mientras se le vuelve a pedir el PIN (por ejemplo, tras elegir un archivo).
+                val appState = rememberSaveableStateHolder()
                 if (pinRequired && !unlocked) {
-                    PinGateScreen(verify = settingsViewModel::verifyPin, onUnlock = { unlocked = true })
+                    if (forgot) {
+                        PinRecoveryScreen(recovery, onUnlock = enter, onBack = { forgot = false; recovery.leave() })
+                    } else {
+                        PinGateScreen(
+                            usesPattern = settingsViewModel.usesPattern,
+                            verifyPin = settingsViewModel::verifyPin,
+                            verifyPattern = settingsViewModel::verifyPattern,
+                            onUnlock = enter,
+                            onForgot = { forgot = true },
+                        )
+                    }
                 } else {
                     val grant: (Permission) -> Unit = {
                         // El diálogo del sistema solo sale la primera vez; después, hay que ir a los ajustes.
@@ -112,13 +139,15 @@ class MainActivity : ComponentActivity() {
                             onFinish = onboarding::finish,
                             onSkip = onboarding::skip,
                         )
-                        else -> AppNavigation(
-                            granted = granted,
-                            onGrant = grant,
-                            onOpenAppDetails = { startActivity(checker.appDetailsIntent()) },
-                            startRoute = startRoute,
-                            onRouteConsumed = { startRoute = null },
-                        )
+                        else -> appState.SaveableStateProvider("app") {
+                            AppNavigation(
+                                granted = granted,
+                                onGrant = grant,
+                                onOpenAppDetails = { startActivity(checker.appDetailsIntent()) },
+                                startRoute = startRoute,
+                                onRouteConsumed = { startRoute = null },
+                            )
+                        }
                     }
                 }
             }

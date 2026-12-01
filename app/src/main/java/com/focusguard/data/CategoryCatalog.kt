@@ -3,11 +3,17 @@ package com.focusguard.data
 import android.content.Context
 import com.focusguard.decision.CategoryTable
 
-/** Tabla de categorías de apps y webs. Arranca con `assets/apps_webs_categories.csv` (de `data/seed/`); en F4 la sustituirá la del servidor. */
+/** Tabla de categorías de apps y webs: la de `assets/apps_webs_categories.csv` (de `data/seed/`) más lo que se haya descargado del servidor. */
 object CategoryCatalog {
 
     fun fromAssets(context: Context): CategoryTable =
         parse(context.assets.open("apps_webs_categories.csv").bufferedReader().use { it.readText() })
+
+    /** La del APK más lo descargado; si falta o no vale, solo la del APK. */
+    fun load(context: Context): CategoryTable {
+        val table = fromAssets(context)
+        return DatasetStore.of(context).categories()?.let { table + it } ?: table
+    }
 
     /** Líneas `paquete,dominio,categoría`; las categorías «none» no sirven para bloquear y se dejan fuera. */
     internal fun parse(csv: String): CategoryTable {

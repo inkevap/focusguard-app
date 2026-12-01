@@ -1,6 +1,9 @@
 package com.focusguard.ui.profiles
 
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.focusguard.decision.ProfileLocks
 import com.focusguard.model.ExitMethod
 import com.focusguard.ui.components.FgActionRow
 import com.focusguard.ui.components.FgCell
@@ -18,6 +22,9 @@ import com.focusguard.ui.components.FgNote
 import com.focusguard.ui.components.FgRow
 import com.focusguard.ui.components.PinField
 import com.focusguard.ui.components.StepperField
+import com.focusguard.ui.components.TimeButton
+import com.focusguard.ui.formatLocal
+import com.focusguard.ui.formatMinutes
 import com.focusguard.ui.rememberTrustedNowMs
 import com.focusguard.ui.strict.requirementText
 import java.time.Instant
@@ -30,10 +37,20 @@ import java.time.Instant
 internal fun ProfileLockCard(profileId: Long, viewModel: ProfileLockViewModel) {
     val locks by viewModel.locks.collectAsStateWithLifecycle()
     val requests by viewModel.requests.collectAsStateWithLifecycle()
-    val lock = locks[profileId]
+    val nowMs = rememberTrustedNowMs()
+    val lock = locks[profileId]?.takeIf { ProfileLocks.isInForce(it, Instant.ofEpochMilli(nowMs)) }
+    val until = lock?.until
     GroupStack {
         if (lock == null) {
             LockEditor(profileId, viewModel)
+            UntilEditor { viewModel.lockUntil(profileId, it) }
+        } else if (until != null) {
+            FgGroup(
+                header = "Candado puesto",
+                footer = "No podrás apagar, pausar, editar ni borrar este perfil hasta entonces, y no se puede quitar antes.",
+            ) {
+                FgRow("Hasta", value = formatLocal(until, withDay = true))
+            }
         } else {
             FgGroup(
                 header = "Candado puesto",
@@ -53,7 +70,33 @@ internal fun ProfileLockCard(profileId: Long, viewModel: ProfileLockViewModel) {
 @Composable
 internal fun profileLockValue(profileId: Long, viewModel: ProfileLockViewModel): String {
     val locks by viewModel.locks.collectAsStateWithLifecycle()
-    return if (locks[profileId] == null) "Sin candado" else "Puesto"
+    val nowMs = rememberTrustedNowMs()
+    val lock = locks[profileId]?.takeIf { ProfileLocks.isInForce(it, Instant.ofEpochMilli(nowMs)) } ?: return "Sin candado"
+    return lock.until?.let { "Hasta ${formatLocal(it, withDay = true)}" } ?: "Puesto"
+}
+
+/** E15: bloquear la edición hasta una hora de las próximas 24. Pide confirmación porque no tiene vuelta atrás. */
+@Composable
+private fun UntilEditor(onConfirm: (minuteOfDay: Int) -> Unit) {
+    var minute by remember { mutableStateOf<Int?>(null) }
+    var confirm by remember { mutableStateOf(false) }
+    FgGroup(
+        header = "O bloquearlo hasta una hora",
+        footer = "Como mucho 24 horas. No se puede quitar antes, tampoco con PIN ni con tu compañero.",
+    ) {
+        FgCell { TimeButton("Hasta las", minute, fallbackMinute = 22 * 60, onPick = { minute = it }) }
+        FgActionRow("Bloquear hasta esa hora", { confirm = true }, enabled = minute != null)
+    }
+    val chosen = minute
+    if (confirm && chosen != null) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("¿Bloquear hasta las ${formatMinutes(chosen)}?") },
+            text = { Text("No podrás apagar, pausar, editar ni borrar este perfil hasta que llegue esa hora. No se puede deshacer.") },
+            confirmButton = { TextButton(onClick = { confirm = false; onConfirm(chosen) }) { Text("Bloquear") } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
+        )
+    }
 }
 
 @Composable

@@ -11,6 +11,8 @@ import com.focusguard.model.Profile
  */
 object Weakening {
 
+    /** Apagar la búsqueda segura sin VPN (B9): su código es el de TABLAS_Y_ALGORITMO 7. */
+    const val ACTION_SAFE_SEARCH = 12
     const val ACTION_PROFILE_MODE = 2003
     const val ACTION_LIMIT = 2004
     const val ACTION_SCHEDULE = 2005
@@ -21,6 +23,9 @@ object Weakening {
     const val ACTION_EMBEDDED_BROWSERS = 2013
     const val ACTION_FOLD_FLOATING = 2014
     const val ACTION_PROFILE_PAUSE = 2015
+    const val ACTION_UNSUPPORTED_BROWSERS = 2037
+    const val ACTION_AUTO_ADD_APPS = 2038
+    const val ACTION_IGNORED_APPS = 2039
 
     fun of(old: Profile, new: Profile): List<Int> = buildList {
         if (old.mode != new.mode) add(ACTION_PROFILE_MODE)
@@ -30,6 +35,9 @@ object Weakening {
             if ((old.apps - new.apps).isNotEmpty()) add(Approvals.ACTION_REMOVE_BLOCKED_APP)
             if ((old.webs.toSet() - new.webs.toSet()).isNotEmpty()) add(Approvals.ACTION_REMOVE_BLOCKED_WEB)
             if ((old.categories - new.categories).isNotEmpty()) add(ACTION_CATEGORY)
+            // Dejar de añadir las apps nuevas, o contarlas desde más tarde, saca apps del bloqueo.
+            val since = old.addNewAppsSince
+            if (since != null && new.addNewAppsSince?.isAfter(since) != false) add(ACTION_AUTO_ADD_APPS)
         }
         if (old.mode == BlockMode.ALLOW_ONLY && new.mode == BlockMode.ALLOW_ONLY) {
             // Añadir algo a la lista de permitidos bloquea menos.
@@ -82,6 +90,10 @@ object Weakening {
         old.allApps -> true
         else -> (old.apps - new.apps).isNotEmpty()
     }
+
+    /** Apagar el bloqueo de navegadores no compatibles o añadir una excepción deja pasar webs que no se pueden vigilar. */
+    fun unsupportedBrowsersWeakened(old: UnsupportedBrowserPolicy, new: UnsupportedBrowserPolicy): Boolean =
+        old.enabled && (!new.enabled || (new.exceptions - old.exceptions).isNotEmpty())
 
     private fun relaxes(oldAmount: Int, newAmount: Int, sameKindAndPeriod: Boolean) =
         !sameKindAndPeriod || newAmount > oldAmount

@@ -88,6 +88,20 @@ export async function withPartner(s: TestServer) {
   return { ana, device, partnerId: (invite.json() as { id: string }).id };
 }
 
+/**
+ * Invita y confirma a otro compañero. Si ya hay alguno que aceptó, la invitación espera su aprobación: la da `approver`.
+ */
+export async function addPartner(s: TestServer, token: string, email: string, approver = "luis@example.com") {
+  const res = await post(s, "/partners", { email }, token);
+  await drainMailQueue(s.deps);
+  const lastTo = (to: string) => s.mailer.outbox.filter((m) => m.to === to).at(-1)!;
+  if (res.statusCode === 202) {
+    await form(s, `/r/${requestToken(lastTo(approver).text)}/approve`, {});
+    await drainMailQueue(s.deps);
+  }
+  await form(s, "/partners/confirm", { token: linkToken(lastTo(email).text) });
+}
+
 /** Token de acceso nuevo: los de 15 minutos caducan cuando una prueba avanza el reloj. */
 export async function relogin(s: TestServer, email = "ana@example.com", password = "contraseña-larga") {
   return ((await post(s, "/auth/login", { email, password })).json() as { accessToken: string }).accessToken;

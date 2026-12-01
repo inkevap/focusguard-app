@@ -123,7 +123,7 @@ Modos de aprobación, elegibles por el usuario:
 
 Cada acción lleva un identificador de qué se debilita, y cuando se aprueba el servidor lo devuelve al teléfono para aplicarlo.
 
-Límites para evitar abuso: máximo 3 solicitudes de verificación por correo cada 24 h.
+Límites para evitar abuso: máximo 5 solicitudes de aprobación por usuario cada 24 h (solo cuentan las que llegan a crearse).
 
 ### Reactivación automática
 Cuando una protección se apaga con aprobación, queda apagada solo un tiempo (por defecto 24 h para la mayoría, configurable) y se enciende sola. El usuario puede quitar esto solo con una aprobación.

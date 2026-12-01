@@ -14,7 +14,7 @@ import java.time.DayOfWeek
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Las plantillas de perfil: las genéricas, que van en el repositorio, y las personales, que solo existen en el APK de quien las compiló. */
+/** Las plantillas de perfil: las genéricas, que van en el repositorio, y las personales, que solo existen en el APK compilado con `-Ppersonal`. */
 class Templates(val generic: List<ProfileTemplate>, val personal: List<ProfileTemplate>)
 
 /**

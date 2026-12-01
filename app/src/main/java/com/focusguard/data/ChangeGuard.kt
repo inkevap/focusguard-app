@@ -2,10 +2,13 @@ package com.focusguard.data
 
 import com.focusguard.decision.ChangeOutcome
 import com.focusguard.decision.ChangeRule
-import com.focusguard.decision.PartnerArea
+import com.focusguard.decision.PartnerChoices
+import com.focusguard.decision.PartnerRouting
+import com.focusguard.decision.ProfileActivation
 import com.focusguard.decision.ProfileLocks
 import com.focusguard.model.ApprovalMode
 import com.focusguard.model.ApprovalRequest
+import com.focusguard.model.Profile
 import com.focusguard.model.StrictProtection
 import java.time.Instant
 
@@ -31,18 +34,22 @@ class ChangeGuard(
     /** Modo parental (I7) con un compañero activo: todo cambio pasa por él. */
     val parentalActive: Boolean get() = settings.parentalMode.value && partner.isActive
 
+    /** Lo elegido en el panel del compañero para el modo que vale ahora. */
+    private val partnerChoices: PartnerChoices
+        get() = settings.partnerPanel.value.active(settings.parentalMode.value)
+
     /** Con compañero, la protección «editar» del panel del compañero hace que los cambios pasen por él aunque el modo estricto esté apagado. */
     private val partnerEditProtected: Boolean
-        get() = partner.isActive && StrictProtection.EDIT_LOCK in settings.partnerPanel.value.active(settings.parentalMode.value).protections
-
-    /** ¿El panel del compañero pide que el cambio de esta función pase por él? */
-    private fun areaProtected(actionKey: String): Boolean {
-        if (!partner.isActive) return false
-        val area = PartnerArea.of(actionKey) ?: return false
-        return area in settings.partnerPanel.value.active(settings.parentalMode.value).areas
-    }
+        get() = partner.isActive && StrictProtection.EDIT_LOCK in partnerChoices.protections
 
     val approvalRequired: Boolean get() = gate.required || parentalActive || partnerEditProtected
+
+    /** ¿Necesita aprobación este cambio en concreto? Además de lo general, el panel del compañero puede proteger su función. */
+    fun needsApproval(actionKey: String): Boolean = approvalRequired || PartnerRouting.areaProtected(actionKey, partner.isActive, partnerChoices)
+
+    /** ¿Una solicitud pedida ahora para esta acción iría al compañero? */
+    fun goesToPartner(actionKey: String): Boolean =
+        PartnerRouting.goesToPartner(actionKey, partner.isActive, settings.parentalMode.value, partnerChoices, gate.mode)
 
     /** Enciende el modo parental: las solicitudes que esperaban por otra vía pasan al compañero, o seguirían aplicándose sin él. */
     fun enableParental() {
@@ -55,6 +62,16 @@ class ChangeGuard(
 
     /** ¿Tiene ese perfil un candado puesto? Es independiente del modo estricto. */
     fun isProfileLocked(profileId: Long): Boolean = profileLocks.isLocked(profileId)
+
+    /**
+     * Por qué ahora no se puede ignorar ninguna app más (A14), o null. Ignorar una app la saca de todos los perfiles, así que no se puede
+     * con Ayúdame o Dormir en marcha ni con un perfil con candado.
+     */
+    fun ignoreAppsBlockedReason(profiles: List<Profile>, now: Instant): String? = when {
+        ProfileActivation.isPanicActive(profiles, now) -> PANIC
+        profiles.any { profileLocks.isLocked(it.id) } -> IGNORE_WITH_LOCK
+        else -> null
+    }
 
     /**
      * Pide poder desactivar el administrador (lo que permite desinstalar). Con el modo estricto no se puede. Con un compañero vinculado siempre lo
@@ -89,8 +106,8 @@ class ChangeGuard(
      */
     fun check(actionKey: String, actionId: Int, payload: String? = null, viaPartner: Boolean = false): GuardResult {
         ProfileLocks.targetOf(actionKey)?.takeIf(profileLocks::isLocked)?.let { return GuardResult.Blocked(PROFILE_LOCKED) }
-        val byPartner = viaPartner || parentalActive || partnerEditProtected || areaProtected(actionKey)
-        return when (ChangeRule.decide(locked = isLocked(), approvalRequired = approvalRequired || viaPartner || areaProtected(actionKey))) {
+        val byPartner = viaPartner || goesToPartner(actionKey)
+        return when (ChangeRule.decide(locked = isLocked(), approvalRequired = viaPartner || needsApproval(actionKey))) {
             ChangeOutcome.LOCKED -> GuardResult.Blocked(LOCKED)
             ChangeOutcome.NEEDS_APPROVAL -> {
                 gate.request(actionKey, actionId, payload, mode = if (byPartner) ApprovalMode.PARTNER else null)
@@ -114,6 +131,8 @@ class ChangeGuard(
         const val REQUESTED = "Solicitud creada. Ábrela en Aprobaciones para completarla."
         const val REQUESTED_PARTNER = "Se lo hemos pedido a tu compañero. Verás su respuesta en Aprobaciones."
         const val REQUESTED_PARTNER_AFTER_WAIT = "Primero toca esperar el tiempo que elegiste en Aprobaciones; después se lo pediremos a tu compañero por correo."
-        const val PROFILE_LOCKED = "Este perfil tiene un candado puesto: quítalo desde su pantalla para poder cambiarlo."
+        const val ASK_PARTNER_AGAIN = "Ahora este cambio lo tiene que aprobar tu compañero: cancela esta solicitud y pídelo de nuevo."
+        const val IGNORE_WITH_LOCK = "Hay un perfil con candado: quítalo para poder ignorar más apps."
+        const val PROFILE_LOCKED = "Este perfil tiene un candado puesto: mira en su pantalla cómo o cuándo se quita."
     }
 }

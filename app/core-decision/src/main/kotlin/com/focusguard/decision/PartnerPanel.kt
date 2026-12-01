@@ -28,13 +28,13 @@ enum class PartnerArea {
     companion object {
         /** El área a la que pertenece una solicitud, o null si no es de ninguna. */
         fun of(actionKey: String): PartnerArea? = when {
-            actionKey.startsWith("profile_edit:") || actionKey.startsWith("profile_off:") || actionKey.startsWith("profile_delete:") -> PROFILES_EDIT
+            actionKey.startsWith("profile_edit:") || actionKey.startsWith("profile_off:") || actionKey.startsWith("profile_delete:") || actionKey == "ignored_apps" -> PROFILES_EDIT
             actionKey.startsWith("profile_pause:") || actionKey.startsWith("session_end:") -> PROFILES_PAUSE
-            actionKey in setOf("adult_off", "adult_word_remove", "adult_allow", "adult_text_exempt") -> ADULT_FILTER
+            actionKey in setOf("adult_off", "adult_word_remove", "adult_allow", "adult_text_exempt", "safe_search_off") -> ADULT_FILTER
             actionKey == "dns_off" || actionKey == "dns_exclude" -> DNS_FILTER
             actionKey.startsWith("image_") -> IMAGES
             actionKey == "new_apps" -> NEW_APPS
-            actionKey == "embedded_browsers" -> EMBEDDED_BROWSERS
+            actionKey == "embedded_browsers" || actionKey == "unsupported_browsers" -> EMBEDDED_BROWSERS
             actionKey == "fold_floating" -> FLOATING_WINDOWS
             actionKey == "approval_mode" -> APPROVAL_MODE
             actionKey == "day_start" -> DAY_START
@@ -106,7 +106,7 @@ data class PartnerPanel(
         /** Las clases de bloqueo de las que se puede elegir avisar (las que generan el aviso de «intentó abrir algo bloqueado»). */
         val BLOCK_REASONS: List<BlockReason> = listOf(
             BlockReason.PROFILE_APP, BlockReason.PROFILE_WEB, BlockReason.NOT_ALLOWED, BlockReason.LIMIT_REACHED, BlockReason.SUB_APP,
-            BlockReason.NEW_APP, BlockReason.EMBEDDED_BROWSER, BlockReason.ADULT_CONTENT, BlockReason.IMAGE_CONTENT, BlockReason.PRIVATE_BROWSING,
+            BlockReason.NEW_APP, BlockReason.EMBEDDED_BROWSER, BlockReason.UNSUPPORTED_BROWSER, BlockReason.ADULT_CONTENT, BlockReason.IMAGE_CONTENT, BlockReason.PRIVATE_BROWSING,
         )
 
         /** Acepta el formato de antes (solo avisos y protecciones) y el actual; lo que no se entiende se descarta entero. */

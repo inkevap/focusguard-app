@@ -75,30 +75,30 @@ class LimitsTest {
     fun acumuladorCuentaTiempoYAperturas() {
         val period = startMs(LimitPeriod.DAILY)
         var u = ProfileUsage()
-        u = UsageAccumulator.tick(u, 1_000, inUse = true, periodStartMs = period)
+        u = UsageAccumulator.tick(u, 1_000, inUse = true, periodStartMs = period, period = LimitPeriod.DAILY)
         assertEquals(1, u.opens)
-        u = UsageAccumulator.tick(u, 2_000, inUse = true, periodStartMs = period)
-        u = UsageAccumulator.tick(u, 3_000, inUse = true, periodStartMs = period)
+        u = UsageAccumulator.tick(u, 2_000, inUse = true, periodStartMs = period, period = LimitPeriod.DAILY)
+        u = UsageAccumulator.tick(u, 3_000, inUse = true, periodStartMs = period, period = LimitPeriod.DAILY)
         assertEquals(2_000, u.timeMs)
         assertEquals(1, u.opens)
         // Sale 10 s y vuelve: menos de 30 s, no es una apertura nueva.
-        u = UsageAccumulator.tick(u, 4_000, inUse = false, periodStartMs = period)
-        u = UsageAccumulator.tick(u, 13_000, inUse = true, periodStartMs = period)
+        u = UsageAccumulator.tick(u, 4_000, inUse = false, periodStartMs = period, period = LimitPeriod.DAILY)
+        u = UsageAccumulator.tick(u, 13_000, inUse = true, periodStartMs = period, period = LimitPeriod.DAILY)
         assertEquals(1, u.opens)
         // Sale 40 s: apertura nueva.
-        u = UsageAccumulator.tick(u, 14_000, inUse = false, periodStartMs = period)
-        u = UsageAccumulator.tick(u, 60_000, inUse = true, periodStartMs = period)
+        u = UsageAccumulator.tick(u, 14_000, inUse = false, periodStartMs = period, period = LimitPeriod.DAILY)
+        u = UsageAccumulator.tick(u, 60_000, inUse = true, periodStartMs = period, period = LimitPeriod.DAILY)
         assertEquals(2, u.opens)
     }
 
     @Test
     fun acumuladorReiniciaAlCambiarDePeriodoYNoCuentaHuecosLargos() {
         val period = startMs(LimitPeriod.DAILY)
-        var u = UsageAccumulator.tick(ProfileUsage(), 1_000, true, period)
-        u = UsageAccumulator.tick(u, 2_000, true, period)
-        u = UsageAccumulator.tick(u, 2_000 + 3_600_000L, true, period) // hueco de una hora
+        var u = UsageAccumulator.tick(ProfileUsage(), 1_000, true, period, LimitPeriod.DAILY)
+        u = UsageAccumulator.tick(u, 2_000, true, period, LimitPeriod.DAILY)
+        u = UsageAccumulator.tick(u, 2_000 + 3_600_000L, true, period, LimitPeriod.DAILY) // hueco de una hora
         assertEquals(1_000 + 5_000, u.timeMs)
-        val siguiente = UsageAccumulator.tick(u, 3_700_000L, true, period + 86_400_000L)
+        val siguiente = UsageAccumulator.tick(u, period + 86_400_000L, true, period + 86_400_000L, LimitPeriod.DAILY)
         assertEquals(0, siguiente.opens) // seguía en uso: no es una apertura nueva
         assertEquals(5_000, siguiente.timeMs) // el contador de este periodo empieza en cero, más un paso topado
     }

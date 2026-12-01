@@ -64,6 +64,7 @@ internal fun contentSummary(profile: Profile): String {
     val verb = if (profile.mode == BlockMode.BLOCK) "Bloquea" else "Permite solo"
     val parts = buildList {
         if (profile.apps.isNotEmpty()) add(plural(profile.apps.size, "app", "apps"))
+        if (profile.mode == BlockMode.BLOCK && profile.addNewAppsSince != null) add("las apps nuevas")
         if (profile.webs.isNotEmpty()) add(plural(profile.webs.size, "web", "webs"))
         if (profile.mode == BlockMode.BLOCK && profile.categories.isNotEmpty()) add(plural(profile.categories.size, "categoría", "categorías"))
         if (profile.subApps.isNotEmpty()) add(plural(profile.subApps.size, "sección", "secciones"))

@@ -36,6 +36,7 @@ class ProfileRepository(private val dao: ProfileDao) {
             enabled = profile.enabled,
             mode = profile.mode.name,
             pausedUntilMs = profile.pausedUntil?.toEpochMilli(),
+            autoAddSinceMs = profile.addNewAppsSince?.toEpochMilli(),
             limitKind = profile.limit?.kind?.name,
             limitAmount = profile.limit?.amount,
             limitPeriod = profile.limit?.period?.name,
@@ -137,6 +138,7 @@ private fun ProfileWithDetails.toModel() = Profile(
     conditionMode = ConditionMode.valueOf(profile.conditionMode),
     subApps = profile.subApps.split(',').filter { it.isNotBlank() }.toSet(),
     categories = profile.categories.split(',').filter { it.isNotBlank() }.toSet(),
+    addNewAppsSince = profile.autoAddSinceMs?.let(Instant::ofEpochMilli),
     bluetoothNames = profile.bluetooth.split('\n').filter { it.isNotBlank() }.toSet(),
     endPolicy = EndPolicy.valueOf(profile.endPolicy),
     endConditions = EndConditions(

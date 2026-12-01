@@ -25,6 +25,11 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- Los lanzadores, para saber cuál está elegido y no bloquearlo nunca. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
         <!-- Las apps de reloj y alarma, para dejarlas siempre permitidas en «Dormir». -->
         <intent>
             <action android:name="android.intent.action.SHOW_ALARMS" />
@@ -37,6 +42,12 @@
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
+        </intent>
+        <!-- Y los que atienden direcciones sin cifrar, para el bloqueo de navegadores no compatibles. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" />
         </intent>
         <!-- Cámara y visor de fotos, que la detección de imágenes no mira. -->
         <intent>

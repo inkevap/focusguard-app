@@ -16,7 +16,11 @@ object ProfileTargets {
         val url = state.url
         if (url != null) WebMatcher.firstMatch(profile.webs, url)?.let { return Listed(BlockReason.PROFILE_WEB, it.value) }
         // En «permitir solo esto» las listas son de lo permitido: las categorías no pintan nada.
-        if (profile.mode != BlockMode.BLOCK || profile.categories.isEmpty()) return null
+        if (profile.mode != BlockMode.BLOCK) return null
+        val since = profile.addNewAppsSince
+        // shortcut: la fecha de instalación es del reloj del teléfono; adelantarlo antes de instalar no saca la app, atrasarlo sí, protegido con la guardia de fecha y hora.
+        if (since != null && state.installedAt?.isBefore(since) == false) return Listed(BlockReason.PROFILE_APP, state.packageName)
+        if (profile.categories.isEmpty()) return null
         categories.ofPackage(state.packageName)?.takeIf { it in profile.categories }?.let { return Listed(BlockReason.PROFILE_APP, state.packageName) }
         if (url != null && categories.ofUrl(url)?.let { it in profile.categories } == true) return Listed(BlockReason.PROFILE_WEB, UrlNormalizer.host(url))
         return null

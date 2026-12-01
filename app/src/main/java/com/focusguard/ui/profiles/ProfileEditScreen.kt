@@ -1,5 +1,9 @@
 package com.focusguard.ui.profiles
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.focusguard.decision.ListImport
+import com.focusguard.decision.ProfileStatus
 import com.focusguard.decision.ScheduleConflicts
 import com.focusguard.model.BlockMode
 import com.focusguard.model.LimitKind
@@ -59,6 +65,7 @@ import com.focusguard.ui.components.SecondaryButton
 import com.focusguard.ui.components.SubPageHost
 import com.focusguard.ui.components.TimeButton
 import com.focusguard.ui.components.rememberMessageSnackbar
+import com.focusguard.ui.formatLocal
 import com.focusguard.ui.formatMinutes
 import com.focusguard.ui.parseMinutes
 import java.time.DayOfWeek
@@ -76,6 +83,7 @@ private enum class EditPage(val title: String) {
     SCHEDULE("Horario"),
     CONDITIONS("Condiciones"),
     LIMIT("Límite de uso"),
+    PAUSE("Pausa"),
     LOCK("Candado"),
 }
 
@@ -93,7 +101,19 @@ fun ProfileEditScreen(viewModel: ProfileEditViewModel, profileId: Long, onDone: 
     var showBlockMe by remember { mutableStateOf(false) }
     val others by viewModel.others.collectAsState()
     val conflicts = remember(profile.intervals, profile.mode, others) { ScheduleConflicts.of(profile, others) }
-    val snackbar = rememberMessageSnackbar(viewModel.message, viewModel::clearMessage)
+    // La pausa actúa sobre lo guardado, no sobre el borrador: la lleva el mismo view model que la vista previa.
+    val pauseViewModel = if (profileId != 0L) koinViewModel<ProfilePreviewViewModel>() else null
+    val pauseState = pauseViewModel?.let { rememberPauseState(it, profileId) }
+    val pauseMessage = pauseViewModel?.message?.collectAsState()?.value
+    val snackbar = rememberMessageSnackbar(viewModel.message ?: pauseMessage) {
+        if (viewModel.message != null) viewModel.clearMessage() else pauseViewModel?.clearMessage()
+    }
+    var showPaste by remember { mutableStateOf(false) }
+    val context = LocalContext.current.applicationContext
+    // Aquí arriba y no en la subpantalla: el resultado tiene que encontrar quien lo recoja al volver del selector.
+    val pickList = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importFile { readAtMost(context, uri, ListImport.MAX_BYTES + 1) }
+    }
     val lockViewModel = if (profileId != 0L) koinViewModel<ProfileLockViewModel>() else null
     val hasLock = lockViewModel != null && profile.kind == ProfileKind.NORMAL
 
@@ -104,6 +124,7 @@ fun ProfileEditScreen(viewModel: ProfileEditViewModel, profileId: Long, onDone: 
             FgScreen(
                 title = profile.title.ifBlank { if (profileId == 0L) "Nuevo perfil" else "Perfil" },
                 onBack = onDone,
+                backDescription = "Volver sin guardar",
                 snackbar = snackbar,
                 actions = {
                     FgTextAction("Guardar", { viewModel.save(onDone) }, enabled = profile.title.isNotBlank() && !limitInvalid)
@@ -142,6 +163,8 @@ fun ProfileEditScreen(viewModel: ProfileEditViewModel, profileId: Long, onDone: 
                 if (hasLock && lockViewModel != null) {
                     item {
                         FgGroup(header = "Más") {
+                            val paused = pauseState?.status as? ProfileStatus.Paused
+                            FgRow("Pausa", value = paused?.let { "Hasta ${formatLocal(it.until)}" } ?: "No", onClick = { page = EditPage.PAUSE })
                             FgRow("Candado", value = profileLockValue(profileId, lockViewModel), onClick = { page = EditPage.LOCK })
                         }
                     }
@@ -150,6 +173,9 @@ fun ProfileEditScreen(viewModel: ProfileEditViewModel, profileId: Long, onDone: 
                     item {
                         FgGroup {
                             FgRow("Vista previa", onClick = { onPreview(profileId) })
+                            if (profile.kind == ProfileKind.NORMAL) {
+                                FgRow("Duplicar", subtitle = "La copia nace apagada, con lo que esté guardado", onClick = { viewModel.duplicate(onDone) })
+                            }
                             FgActionRow("Eliminar perfil", { confirmDelete = true }, danger = true)
                         }
                     }
@@ -162,8 +188,18 @@ fun ProfileEditScreen(viewModel: ProfileEditViewModel, profileId: Long, onDone: 
                     when (current) {
                         EditPage.NAME -> NameGroup(profile.emoji, profile.title, viewModel::setEmoji, viewModel::setTitle)
                         EditPage.MODE -> GroupStack { ModePicker(profile.mode, viewModel::setMode) }
-                        EditPage.APPS -> SelectedAppsGroups(profile.apps, viewModel::setApps, { showAppPicker = true })
-                        EditPage.WEBS -> WebRulesEditor(profile.webs, viewModel::addWeb, viewModel::removeWeb)
+                        EditPage.APPS -> GroupStack {
+                            SelectedAppsGroups(profile.apps, viewModel::setApps, { showAppPicker = true })
+                            if (profile.mode == BlockMode.BLOCK) {
+                                FgGroup(footer = "Entran las apps que instales a partir de ahora, sin aparecer en la lista de arriba. Quitar esta opción pide aprobación si las tienes activadas.") {
+                                    FgSwitchRow("Añadir las apps nuevas", profile.addNewAppsSince != null, viewModel::setAddNewApps)
+                                }
+                            }
+                        }
+                        EditPage.WEBS -> GroupStack {
+                            ImportGroup(onPaste = { showPaste = true }, onFile = { pickList.launch(LIST_TYPES) })
+                            WebRulesEditor(profile.webs, viewModel::addWeb, viewModel::removeWeb)
+                        }
                         EditPage.CATEGORIES -> CategoriesCard(profile.categories, viewModel::setCategory)
                         EditPage.SUBAPPS -> SubAppsCard(viewModel.subAppRules, profile.subApps, viewModel::setSubApp)
                         EditPage.SCHEDULE -> ScheduleGroups(profile.intervals, viewModel::addInterval, viewModel::removeInterval)
@@ -185,6 +221,12 @@ fun ProfileEditScreen(viewModel: ProfileEditViewModel, profileId: Long, onDone: 
                             onClearGeofence = viewModel::clearGeofence,
                         )
                         EditPage.LIMIT -> LimitCard(profile.limit, viewModel::setLimit) { limitInvalid = it }
+                        EditPage.PAUSE -> if (pauseViewModel != null && pauseState != null) PauseCard(
+                            pauseState.status, pauseState.pauses,
+                            onPause = { pauseViewModel.pause(profileId, it) },
+                            onResume = { pauseViewModel.resume(profileId) },
+                            enabled = !pauseState.editLocked,
+                        )
                         EditPage.LOCK -> if (lockViewModel != null) ProfileLockCard(profileId, lockViewModel)
                     }
                 }
@@ -192,6 +234,9 @@ fun ProfileEditScreen(viewModel: ProfileEditViewModel, profileId: Long, onDone: 
         },
     )
 
+    if (showPaste) {
+        PasteListDialog(onImport = { viewModel.importText(it); showPaste = false }, onDismiss = { showPaste = false })
+    }
     if (showTemplates) {
         TemplatePickerDialog(
             onPick = { viewModel.applyTemplate(it); showTemplates = false },
@@ -249,6 +294,56 @@ private fun NameGroup(emoji: String, title: String, onEmoji: (String) -> Unit, o
             }
         }
     }
+}
+
+private val LIST_TYPES = arrayOf("text/*", "application/csv", "application/vnd.ms-excel")
+
+/** Como mucho [limit] bytes del archivo elegido; null si no se puede leer. */
+private fun readAtMost(context: Context, uri: Uri, limit: Int): ByteArray? = runCatching {
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        val buffer = ByteArray(limit)
+        var size = 0
+        while (size < limit) {
+            val read = input.read(buffer, size, limit - size)
+            if (read < 0) break
+            size += read
+        }
+        buffer.copyOf(size)
+    }
+}.getOrNull()
+
+/** B7: añadir muchas webs o palabras de una vez. */
+@Composable
+private fun ImportGroup(onPaste: () -> Unit, onFile: () -> Unit) {
+    FgGroup(
+        header = "Importar una lista",
+        footer = "Una web o palabra por línea; en un CSV vale la primera columna. Con punto es una web y sin punto, una palabra. " +
+            "Caben ${ListImport.MAX_ENTRIES} por vez.",
+    ) {
+        FgActionRow("Pegar un texto", onPaste)
+        FgActionRow("Elegir un archivo", onFile)
+    }
+}
+
+@Composable
+private fun PasteListDialog(onImport: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pegar una lista") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("Una por línea") },
+                minLines = 4,
+                maxLines = 10,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = { TextButton(onClick = { onImport(text) }, enabled = text.isNotBlank()) { Text("Importar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }
 
 /** Lo usan los perfiles y las sesiones. Va dentro de un bloque ([GroupStack]): no pinta tarjeta propia. */
@@ -474,11 +569,17 @@ private fun LimitFields(limit: UsageLimit, onChange: (UsageLimit) -> Unit, onInv
 }
 
 @Composable
-internal fun AppPickerDialog(selected: Set<String>, onConfirm: (Set<String>) -> Unit, onDismiss: () -> Unit) {
+internal fun AppPickerDialog(
+    selected: Set<String>,
+    onConfirm: (Set<String>) -> Unit,
+    onDismiss: () -> Unit,
+    /** Las apps instaladas que se ofrecen; de serie, todas. */
+    include: (String) -> Boolean = { true },
+) {
     val context = LocalContext.current
     // Resolver los nombres de cientos de apps tarda: se hace fuera del hilo principal.
     val apps by produceState<List<InstalledApp>?>(initialValue = null) {
-        value = withContext(Dispatchers.Default) { loadInstalledApps(context) }
+        value = withContext(Dispatchers.Default) { loadInstalledApps(context).filter { include(it.packageName) } }
     }
     var chosen by remember { mutableStateOf(selected) }
     var query by remember { mutableStateOf("") }

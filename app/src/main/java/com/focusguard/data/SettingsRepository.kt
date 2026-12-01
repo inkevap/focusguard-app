@@ -1,6 +1,10 @@
 package com.focusguard.data
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import com.focusguard.service.BrowserTable
+import com.focusguard.service.isWebBrowser
 import com.focusguard.BuildConfig
 import com.focusguard.server.ServerUrl
 import com.focusguard.decision.BrowserPrep
@@ -17,13 +21,15 @@ import com.focusguard.decision.VigilanceSettings
 import com.focusguard.decision.NudgeSettings
 import com.focusguard.decision.NoticeSettings
 import com.focusguard.decision.NotificationSettings
+import com.focusguard.decision.RedirectAddress
 import com.focusguard.decision.StatsSettings
+import com.focusguard.decision.UnsupportedBrowserPolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** Ajustes globales sencillos, guardados en preferencias. */
-class SettingsRepository(context: Context) {
+class SettingsRepository(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -126,6 +132,74 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_NOTICE_WEEKLY, value.weeklyReport).putBoolean(KEY_NOTICE_STREAK, value.streak)
             .apply()
         _notices.value = value
+    }
+
+    private val _redirectAddress = MutableStateFlow(prefs.getString(KEY_REDIRECT, null) ?: RedirectAddress.BLANK)
+
+    /** Lo que se abre en el navegador al sacarlo de una página bloqueada (B3). Se vuelve a validar cada vez que se usa. */
+    val redirectAddress: StateFlow<String> = _redirectAddress.asStateFlow()
+
+    fun setRedirectAddress(address: String) {
+        prefs.edit().putString(KEY_REDIRECT, address).apply()
+        _redirectAddress.value = address
+    }
+
+    private val _safeSearch = MutableStateFlow(prefs.getBoolean(KEY_SAFE_SEARCH, false))
+
+    /** Búsqueda segura sin VPN (B9): reescribir la dirección de las búsquedas en el navegador. */
+    val safeSearch: StateFlow<Boolean> = _safeSearch.asStateFlow()
+
+    fun setSafeSearch(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SAFE_SEARCH, enabled).apply()
+        _safeSearch.value = enabled
+    }
+
+    private val _unsupportedBrowsers = MutableStateFlow(
+        prefs.getString(KEY_UNSUPPORTED_BROWSERS, null)?.let(UnsupportedBrowserPolicy::decode) ?: UnsupportedBrowserPolicy(),
+    )
+
+    /** Bloquear los navegadores que no se pueden leer (B5). */
+    val unsupportedBrowsers: StateFlow<UnsupportedBrowserPolicy> = _unsupportedBrowsers.asStateFlow()
+
+    fun setUnsupportedBrowsers(value: UnsupportedBrowserPolicy) {
+        prefs.edit().putString(KEY_UNSUPPORTED_BROWSERS, value.encode()).apply()
+        _unsupportedBrowsers.value = value
+    }
+
+    private val _ignoredApps = MutableStateFlow(prefs.getStringSet(KEY_IGNORED_APPS, null)?.toSet() ?: defaultIgnoredApps())
+
+    /** Apps ignoradas (A14). Mientras no se toque, la interfaz del sistema y el lanzador. */
+    val ignoredApps: StateFlow<Set<String>> = _ignoredApps.asStateFlow()
+
+    /** Un navegador no entra nunca. Añadir debilita: quien llama pasa antes por la guardia. */
+    fun addIgnoredApps(packages: Set<String>) {
+        val browsers = BrowserTable.load(context)
+        saveIgnoredApps(_ignoredApps.value + packages.filterNot { browsers.isBrowser(it) || context.packageManager.isWebBrowser(it) })
+    }
+
+    fun removeIgnoredApps(packages: Set<String>) = saveIgnoredApps(_ignoredApps.value - packages)
+
+    private fun saveIgnoredApps(value: Set<String>) {
+        prefs.edit().putStringSet(KEY_IGNORED_APPS, value).apply()
+        _ignoredApps.value = value
+    }
+
+    private val _ignoredInPanic = MutableStateFlow(prefs.getBoolean(KEY_IGNORED_IN_PANIC, true))
+
+    /** ¿Las apps ignoradas quedan libres también en Ayúdame y Dormir? */
+    val ignoredInPanic: StateFlow<Boolean> = _ignoredInPanic.asStateFlow()
+
+    /** Encenderlo debilita: quien llama pasa antes por la guardia. */
+    fun setIgnoredInPanic(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_IGNORED_IN_PANIC, enabled).apply()
+        _ignoredInPanic.value = enabled
+    }
+
+    private fun defaultIgnoredApps(): Set<String> {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        // «android» es el selector del sistema cuando no hay un lanzador elegido.
+        val launcher = context.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        return setOfNotNull("com.android.systemui", launcher?.takeIf { it != "android" })
     }
 
     private val _newApps = MutableStateFlow(NewAppsPolicy(prefs.getBoolean(KEY_NEW_APPS, false), prefs.getInt(KEY_NEW_APPS_HOURS, NewAppsPolicy.DEFAULT_HOURS)))
@@ -520,6 +594,11 @@ class SettingsRepository(context: Context) {
         const val KEY_DETECTED_WEBVIEW = "detected_webview_apps"
         const val KEY_FOLD_FLOATING = "fold_floating"
         const val KEY_NEW_APPS = "new_apps_enabled"
+        const val KEY_REDIRECT = "redirect_address"
+        const val KEY_SAFE_SEARCH = "safe_search"
+        const val KEY_IGNORED_APPS = "ignored_apps"
+        const val KEY_IGNORED_IN_PANIC = "ignored_in_panic"
+        const val KEY_UNSUPPORTED_BROWSERS = "unsupported_browsers"
         const val KEY_NEW_APPS_HOURS = "new_apps_hours"
         const val KEY_NOTICE_START = "notice_schedule_starting"
         const val KEY_NOTICE_LIMIT = "notice_limit_nearing"

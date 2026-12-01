@@ -1,18 +1,25 @@
 package com.focusguard.ui.protection
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.focusguard.data.AdultFilterProvider
 import com.focusguard.data.ApprovalExecutor
 import com.focusguard.data.ApprovalRepository
 import com.focusguard.data.ChangeGuard
 import com.focusguard.data.GuardResult
+import com.focusguard.data.ProfileRepository
 import com.focusguard.data.SettingsRepository
 import com.focusguard.data.StrictRepository
 import com.focusguard.data.TrustedClock
 import com.focusguard.decision.Approvals
+import com.focusguard.decision.CategoryTable
 import com.focusguard.decision.EmbeddedBrowserPolicy
+import com.focusguard.decision.IgnoredApps
 import com.focusguard.decision.NewAppsPolicy
+import com.focusguard.decision.RedirectAddress
 import com.focusguard.decision.StrictMode
 import com.focusguard.decision.UninstallGuard
+import com.focusguard.decision.UnsupportedBrowserPolicy
 import com.focusguard.decision.Weakening
 import com.focusguard.model.ApprovalMode
 import com.focusguard.model.StrictState
@@ -20,6 +27,8 @@ import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class ProtectionViewModel(
     private val settings: SettingsRepository,
@@ -27,6 +36,9 @@ class ProtectionViewModel(
     private val strict: StrictRepository,
     private val guard: ChangeGuard,
     private val clock: TrustedClock,
+    private val profiles: ProfileRepository,
+    private val adultFilter: AdultFilterProvider,
+    private val categories: CategoryTable,
 ) : ViewModel() {
 
     val adultBlockEnabled: StateFlow<Boolean> = settings.adultBlockEnabled
@@ -88,6 +100,70 @@ class ProtectionViewModel(
     fun setFoldFloating(enabled: Boolean) {
         if (!enabled && blocked(ApprovalExecutor.KEY_FOLD_FLOATING, Weakening.ACTION_FOLD_FLOATING)) return
         settings.setFoldFloating(enabled)
+    }
+
+    val safeSearch: StateFlow<Boolean> = settings.safeSearch
+
+    /** Encender es libre; apagar pasa por el modo estricto y las aprobaciones. */
+    fun setSafeSearch(enabled: Boolean) {
+        if (!enabled && blocked(ApprovalExecutor.KEY_SAFE_SEARCH_OFF, Weakening.ACTION_SAFE_SEARCH)) return
+        settings.setSafeSearch(enabled)
+    }
+
+    val unsupportedBrowsers: StateFlow<UnsupportedBrowserPolicy> = settings.unsupportedBrowsers
+
+    /** Encender o quitar excepciones es libre; apagar o añadirlas pasa por el modo estricto y las aprobaciones. */
+    fun setUnsupportedBrowsers(policy: UnsupportedBrowserPolicy) {
+        if (Weakening.unsupportedBrowsersWeakened(settings.unsupportedBrowsers.value, policy) &&
+            blocked(ApprovalExecutor.KEY_UNSUPPORTED_BROWSERS, Weakening.ACTION_UNSUPPORTED_BROWSERS, policy.encode())
+        ) return
+        settings.setUnsupportedBrowsers(policy)
+    }
+
+    val ignoredApps: StateFlow<Set<String>> = settings.ignoredApps
+
+    /** Quitar apps de la lista es libre; añadirlas pasa por el modo estricto y las aprobaciones, y no se puede con Ayúdame, Dormir o un candado. */
+    fun setIgnoredApps(apps: Set<String>) {
+        val current = settings.ignoredApps.value
+        settings.removeIgnoredApps(current - apps)
+        val added = apps - current
+        if (added.isEmpty()) return
+        viewModelScope.launch {
+            if (!ignoringBlocked(ApprovalExecutor.KEY_IGNORED_APPS, IgnoredApps.encode(added))) settings.addIgnoredApps(added)
+        }
+    }
+
+    val ignoredInPanic: StateFlow<Boolean> = settings.ignoredInPanic
+
+    /** Apagar es libre; encender sigue las mismas reglas que añadir una app ignorada. */
+    fun setIgnoredInPanic(enabled: Boolean) {
+        if (!enabled) return settings.setIgnoredInPanic(false)
+        viewModelScope.launch {
+            if (!ignoringBlocked(ApprovalExecutor.KEY_IGNORED_IN_PANIC)) settings.setIgnoredInPanic(true)
+        }
+    }
+
+    /** Aflojar lo ignorado no se puede con Ayúdame, Dormir o un candado, y pasa por el modo estricto y las aprobaciones. */
+    private suspend fun ignoringBlocked(actionKey: String, payload: String? = null): Boolean {
+        val reason = guard.ignoreAppsBlockedReason(profiles.profiles.first(), clock.now())
+        if (reason != null) _message.value = reason
+        return reason != null || blocked(actionKey, Weakening.ACTION_IGNORED_APPS, payload)
+    }
+
+    val redirectAddress: StateFlow<String> = settings.redirectAddress
+
+    /** Guarda la dirección a la que se envía el navegador (B3), solo si es una web que no esté bloqueada ni sea para adultos. */
+    fun setRedirectAddress(raw: String) {
+        val address = RedirectAddress.parse(raw)
+        if (address == null) {
+            _message.value = "Escribe una dirección web, como wikipedia.org."
+            return
+        }
+        viewModelScope.launch {
+            val rejection = RedirectAddress.rejection(address, adultFilter.filter.value, profiles.profiles.first(), categories)
+            if (rejection == null) settings.setRedirectAddress(address)
+            _message.value = rejection ?: "Guardado."
+        }
     }
 
     /** true si el cambio no se hace ahora; deja el motivo en [message]. */
