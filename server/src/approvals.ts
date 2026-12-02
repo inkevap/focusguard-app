@@ -34,7 +34,7 @@ const serverEffects: Record<ServerAction, (deps: Deps, tx: Db, request: Approved
   // Pueden haber pasado hasta 48 horas: se vuelve a comprobar todo antes de escribir nada.
   partner_add: async (deps, tx, r, now) => {
     const email = String(r.detail.email);
-    const live = await lockLivePartners(tx, r.userId);
+    const live = await lockLivePartners(tx, r.userId, now);
     if (!live.some((p) => p.status === "aceptado") || inviteProblem(live, email)) return null;
     const user = await getUser(tx, r.userId);
     await sendInvite(deps, tx, r.userId, user.email, email, now);

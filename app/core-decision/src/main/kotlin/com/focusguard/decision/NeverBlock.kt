@@ -18,7 +18,8 @@ data class SystemRoles(
  * usuario no entra por declarar una pantalla de inicio: tiene que ser la elegida.
  */
 object NeverBlock {
-    private const val CHOOSER = "android"
+    /** El selector de inicio cuando no hay lanzador por defecto: no es intocable en general, pero en «permitir solo esto» tampoco se bloquea. */
+    const val CHOOSER = "android"
     private val fixed = setOf(SensitiveScreens.SYSTEM_UI, "com.android.phone", "com.android.emergency")
 
     fun packages(own: String, roles: SystemRoles): Set<String> = fixed + own + roles.systemHomes +

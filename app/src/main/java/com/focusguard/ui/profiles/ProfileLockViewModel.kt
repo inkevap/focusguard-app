@@ -43,11 +43,11 @@ class ProfileLockViewModel(
     fun lock(profileId: Long, methods: List<ExitMethod>, newPin: String): String? {
         if (repository.isLocked(profileId)) return ChangeGuard.PROFILE_LOCKED
         ProfileLocks.invalidReason(methods)?.let { return it }
+        if (ExitMethod.Partner in methods && !guard.partnerLinked) return "Para que tu compañero lo apruebe, primero vincúlalo en Protección."
         if (ExitMethod.Pin in methods && !strict.hasPin) {
             if (!StrictRepository.isValidPin(newPin)) return "Define un PIN de 4 a 8 dígitos."
             strict.setPin(newPin)
         }
-        if (ExitMethod.Partner in methods && !guard.partnerLinked) return "Para que tu compañero lo apruebe, primero vincúlalo en Protección."
         repository.lock(profileId, ProfileLock(methods))
         return null
     }

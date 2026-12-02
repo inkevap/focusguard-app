@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
                 val onboarding: OnboardingViewModel = koinViewModel()
                 val onboardingNeeded by onboarding.needed.collectAsState()
                 val pinRequired by settingsViewModel.appPinEnabled.collectAsState()
-                var unlocked by remember { mutableStateOf(false) }
+                var unlocked by rememberSaveable { mutableStateOf(false) }
                 val recovery: PinRecoveryViewModel = koinViewModel()
                 // Sobrevive a salir a leer el correo con el código.
                 var forgot by rememberSaveable { mutableStateOf(false) }
@@ -93,8 +93,10 @@ class MainActivity : ComponentActivity() {
                 }
                 // Al salir de la app se vuelve a pedir el PIN (y un código ya comprobado deja de valer; girar la pantalla no es salir).
                 LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-                    unlocked = false
-                    if (!isChangingConfigurations) recovery.leave()
+                    if (!isChangingConfigurations) {
+                        unlocked = false
+                        recovery.leave()
+                    }
                 }
 
                 // Guarda dónde estaba el usuario mientras se le vuelve a pedir el PIN (por ejemplo, tras elegir un archivo).

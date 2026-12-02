@@ -82,20 +82,6 @@ describe("caducidad e historial", () => {
   });
 });
 
-describe("cola de correos: deduplicación y retraso", () => {
-  it("no encola dos veces la misma clave y respeta la hora de inicio", async () => {
-    const now = s.deps.now();
-    const mail = { to: "luis@example.com", subject: "aviso", text: "x" };
-    await enqueueMail(s.deps.db, mail, now, { dedupeKey: "latido:1", notBefore: new Date(now.getTime() + 600_000) });
-    await enqueueMail(s.deps.db, mail, now, { dedupeKey: "latido:1" });
-    expect(await s.deps.db.query("SELECT 1 FROM mail_outbox")).toHaveLength(1);
-    await flushMail(s).catch(() => {});
-    expect(s.mailer.outbox).toHaveLength(0);
-    advance(s, 601_000);
-    expect((await flushMail(s)).subject).toBe("aviso");
-  });
-});
-
 describe("push seguro", () => {
   it("un fallo del push se registra y no rompe la operación", async () => {
     const errors: unknown[] = [];

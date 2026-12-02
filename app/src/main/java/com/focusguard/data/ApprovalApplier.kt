@@ -28,7 +28,7 @@ class ApprovalApplier(
     /** Aplica el cambio y retira la solicitud; devuelve un mensaje de error, o null si se aplicó. */
     private val apply: suspend (ApprovalRequest) -> String?,
     /** Motivo por el que ahora no se puede aplicar esa solicitud (modo estricto); la aprobación no se gasta y sigue valiendo. */
-    private val blockedReason: (ApprovalRequest) -> String?,
+    private val blockedReason: suspend (ApprovalRequest) -> String?,
     private val describe: (ApprovalRequest) -> String,
 ) {
     private val lock = Mutex()

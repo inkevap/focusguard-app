@@ -68,6 +68,9 @@ object Weakening {
      * Quitar redes o mover el lugar estrecha la condición en los dos modos; pasar de «alguna» a «todas» también.
      */
     private fun conditionsWeakened(old: Profile, new: Profile): Boolean {
+        // Sin condiciones el perfil está activo siempre: la primera, sea cual sea el modo, lo limita.
+        // El primer horario ya lo cuenta ACTION_SCHEDULE.
+        if (Conditions.count(old) == 0 && Conditions.count(new.copy(intervals = emptyList())) > 0) return true
         if (old.conditionMode == ConditionMode.ANY && new.conditionMode == ConditionMode.ALL) return true
         if ((old.wifiNames - new.wifiNames).isNotEmpty() || (old.bluetoothNames - new.bluetoothNames).isNotEmpty()) return true
         return if (new.conditionMode == ConditionMode.ALL) {

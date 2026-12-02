@@ -163,6 +163,10 @@ class AccountViewModel(
     fun setPanel(next: PartnerPanel) {
         val current = settings.partnerPanel.value
         if (next == current) return
+        if (guard.hasPending(ApprovalExecutor.KEY_PARTNER_PANEL)) {
+            message = "Hay una solicitud de cambio del panel pendiente. Complétala o cancélala en Aprobaciones antes de cambiarlo."
+            return
+        }
         if (!current.weakens(next) || !partner.isActive) {
             settings.setPartnerPanel(next)
             return

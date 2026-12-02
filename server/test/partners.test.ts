@@ -32,6 +32,13 @@ describe("compañero", () => {
     expect((await form(s, "/partners/confirm", { token })).statusCode).toBe(400);
   });
 
+  it("una invitación caducada sin aceptar no bloquea invitar de nuevo a la misma persona", async () => {
+    const ana = await registerVerified(s);
+    expect((await post(s, "/partners", { email: "luis@example.com" }, ana.accessToken)).statusCode).toBe(201);
+    advance(s, 8 * 24 * 3_600_000);
+    expect((await post(s, "/partners", { email: "luis@example.com" }, await relogin(s))).statusCode).toBe(201);
+  });
+
   it("no se puede invitar a uno mismo, solo hay una invitación pendiente mientras nadie haya aceptado y cancelarla es libre", async () => {
     const ana = await registerVerified(s);
     expect((await post(s, "/partners", { email: "ana@example.com" }, ana.accessToken)).statusCode).toBe(400);

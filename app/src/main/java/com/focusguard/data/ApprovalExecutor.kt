@@ -42,12 +42,15 @@ class ApprovalExecutor(
      * antes de gastar una aprobación. La salida del propio modo estricto es la única que no la frena el modo estricto: es justo lo que el
      * compañero aprueba, y no cambia nada por sí sola.
      */
-    fun blockedReason(request: ApprovalRequest): String? =
+    suspend fun blockedReason(request: ApprovalRequest): String? =
         when {
             !isStrictExit(request.actionKey) && guard.isLocked() -> ChangeGuard.LOCKED
             ProfileLocks.targetOf(request.actionKey)?.let(guard::isProfileLocked) == true -> ChangeGuard.PROFILE_LOCKED
             // Pedida antes de que le tocara al compañero: la espera, la frase o los pasos ya no bastan.
             request.mode != ApprovalMode.PARTNER && guard.goesToPartner(request.actionKey) -> ChangeGuard.ASK_PARTNER_AGAIN
+            // Antes de gastar la aprobación: gastada y rechazada después, el compañero aprobaría para nada.
+            request.actionKey == KEY_IGNORED_APPS || request.actionKey == KEY_IGNORED_IN_PANIC ->
+                guard.ignoreAppsBlockedReason(profiles.profiles.first(), clock.now())
             else -> null
         }
 
@@ -75,15 +78,8 @@ class ApprovalExecutor(
             }
             key == KEY_ADULT_TEXT_EXEMPT -> settings.addAdultTextExemptApp(request.payload ?: return "Solicitud incompleta.")
             key == KEY_ADULT_ALLOW -> settings.addAdultAllowed(request.payload ?: return "Solicitud incompleta.")
-            key == KEY_IGNORED_APPS -> {
-                // Tampoco con una aprobación; la solicitud se queda para cuando se pueda.
-                guard.ignoreAppsBlockedReason(profiles.profiles.first(), clock.now())?.let { return it }
-                settings.addIgnoredApps(request.payload?.let(IgnoredApps::decode) ?: return "Solicitud incompleta.")
-            }
-            key == KEY_IGNORED_IN_PANIC -> {
-                guard.ignoreAppsBlockedReason(profiles.profiles.first(), clock.now())?.let { return it }
-                settings.setIgnoredInPanic(true)
-            }
+            key == KEY_IGNORED_APPS -> settings.addIgnoredApps(request.payload?.let(IgnoredApps::decode) ?: return "Solicitud incompleta.")
+            key == KEY_IGNORED_IN_PANIC -> settings.setIgnoredInPanic(true)
             key == KEY_SERVER_CHANGE -> if (!account.changeServer(request.payload ?: return "Solicitud incompleta.")) return "No se pudo cambiar: cierra la sesión y comprueba la dirección."
             key == KEY_ADULT_WORD_REMOVE -> settings.removeAdultWord(request.payload ?: return "Solicitud incompleta.")
             key == KEY_APPROVAL_MODE -> approvals.setMode(ApprovalMode.entries.firstOrNull { it.name == request.payload } ?: return "Solicitud incompleta.")

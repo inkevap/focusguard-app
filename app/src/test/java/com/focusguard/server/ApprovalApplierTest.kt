@@ -35,7 +35,7 @@ class ApprovalApplierTest {
         store: Requests,
         consume: suspend (ApprovalRequest) -> ApiResult<Unit> = { log += "gasta ${it.id}"; ApiResult.Ok(Unit) },
         apply: suspend (ApprovalRequest) -> String? = { log += "aplica ${it.id}"; store.remove(it.id); null },
-        blocked: (ApprovalRequest) -> String? = { null },
+        blocked: suspend (ApprovalRequest) -> String? = { null },
     ) = ApprovalApplier(store, consume, apply, blocked) { "cambio ${it.id}" }
 
     @Test fun gastaLaAprobacionYLuegoAplicaYRetiraLaSolicitud() = runBlocking {

@@ -128,17 +128,19 @@ class ProfilesViewModel(
         }
         val allowed = mutableListOf<Long>()
         var requested = 0
+        // Un perfil que no se puede tocar no corta a los demás: se sigue y se cuentan los motivos.
+        val refusals = linkedSetOf<String>()
         for (profile in on) {
             when (val result = guard.check(ApprovalExecutor.profileOff(profile.id), Approvals.ACTION_PROFILE_OFF)) {
                 GuardResult.Allowed -> allowed += profile.id
-                is GuardResult.Blocked -> if (result.requested) requested++ else { _message.value = result.message; return }
+                is GuardResult.Blocked -> if (result.requested) requested++ else refusals += result.message
             }
         }
         val turnedOff = if (allowed.isEmpty()) null else plural(allowed.size, "perfil apagado", "perfiles apagados")
         val asked = if (requested == 0) null else "${plural(requested, "solicitud creada", "solicitudes creadas")}: ábrelas en Aprobaciones para completarlas"
         viewModelScope.launch {
             allowed.forEach { repository.setEnabled(it, false) }
-            _message.value = listOfNotNull(turnedOff, asked).joinToString(". ") + "."
+            _message.value = (listOfNotNull(turnedOff, asked) + refusals).joinToString(". ").trimEnd('.') + "."
         }
     }
 

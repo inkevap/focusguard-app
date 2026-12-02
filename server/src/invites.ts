@@ -15,8 +15,10 @@ export interface LivePartner {
 }
 
 /** Los compañeros vivos de la cuenta, con la cuenta bloqueada: así dos invitaciones a la vez no se saltan el tope ni las demás reglas. */
-export async function lockLivePartners(tx: Db, userId: string): Promise<LivePartner[]> {
+export async function lockLivePartners(tx: Db, userId: string, now: Date): Promise<LivePartner[]> {
   await tx.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [userId]);
+  // Una invitación sin aceptar cuyo enlace ya caducó no ocupa plaza ni impide volver a invitar a esa persona.
+  await tx.query("UPDATE partners SET status = 'revocado' WHERE user_id = $1 AND status = 'pendiente' AND created_at <= $2", [userId, new Date(now.getTime() - INVITE_TTL_MS)]);
   return tx.query<LivePartner & Record<string, unknown>>("SELECT email, status FROM partners WHERE user_id = $1 AND status <> 'revocado'", [userId]);
 }
 

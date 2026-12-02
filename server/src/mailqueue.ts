@@ -12,18 +12,11 @@ const CONCURRENCY = 5;
 const CLAIM_MS = 5 * 60_000;
 const KEEP_MS = 2 * DAY;
 
-export interface EnqueueOptions {
-  /** No enviar antes de esta hora (avisos agrupados). */
-  notBefore?: Date;
-  /** Si ya hay un correo pendiente con esta clave, no se encola otro (avisos periódicos). */
-  dedupeKey?: string;
-}
-
 /** Encola un correo; puede ir dentro de la transacción que lo provoca, así no se pierde ni se envía sin su causa. */
-export async function enqueueMail(db: Db, mail: Mail, now: Date, opts: EnqueueOptions = {}): Promise<void> {
+export async function enqueueMail(db: Db, mail: Mail, now: Date): Promise<void> {
   await db.query(
-    "INSERT INTO mail_outbox (to_addr, subject, body, html, next_at, dedupe_key, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",
-    [mail.to, mail.subject, mail.text, mail.html ?? null, opts.notBefore ?? now, opts.dedupeKey ?? null, now],
+    "INSERT INTO mail_outbox (to_addr, subject, body, html, next_at, created_at) VALUES ($1,$2,$3,$4,$5,$5)",
+    [mail.to, mail.subject, mail.text, mail.html ?? null, now],
   );
 }
 

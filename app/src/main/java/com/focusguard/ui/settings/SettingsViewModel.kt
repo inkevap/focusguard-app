@@ -60,6 +60,13 @@ class SettingsViewModel(
 
     val browserPrepRunning: StateFlow<Boolean> = settings.browserPrepRunning
 
+    /** Una solicitud pendiente de este ajuste se aplicaría encima de lo que se guarde ahora: primero hay que resolverla. */
+    private fun pendingBlocks(actionKey: String): Boolean {
+        if (!guard.hasPending(actionKey)) return false
+        message = "Hay una solicitud de cambio pendiente de esto. Complétala o cancélala en Aprobaciones antes de cambiarlo."
+        return true
+    }
+
     val imageSensitivity: StateFlow<Int> = settings.imageSensitivity
 
     /**
@@ -67,6 +74,7 @@ class SettingsViewModel(
      * modo estricto (que lo impide) y por las aprobaciones que haya elegido el usuario.
      */
     fun setImageSensitivity(level: Int) {
+        if (pendingBlocks(ApprovalExecutor.KEY_IMAGE_SENSITIVITY)) return
         val target = ImageSensitivity.clamp(level)
         val current = settings.imageSensitivity.value
         if (target == current) return
@@ -104,6 +112,7 @@ class SettingsViewModel(
      * que haya elegido el usuario.
      */
     fun setImageVigilance(next: VigilanceSettings) {
+        if (pendingBlocks(ApprovalExecutor.KEY_IMAGE_VIGILANCE)) return
         val current = settings.imageVigilance.value
         if (next == current) return
         if (current.weakens(next)) {
@@ -123,6 +132,7 @@ class SettingsViewModel(
      * tiene que aprobar siempre él; sin compañero pasa por el modo estricto (que lo impide) y por las aprobaciones que haya elegido el usuario.
      */
     fun setImageAdaptive(next: AdaptiveSettings) {
+        if (pendingBlocks(ApprovalExecutor.KEY_IMAGE_ADAPTIVE)) return
         val current = settings.imageAdaptive.value
         if (next == current) return
         if (current.weakens(next)) {

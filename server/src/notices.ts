@@ -12,6 +12,8 @@ export { EVENT_TYPES };
 const DIGEST_EVERY_MS = 10 * MINUTE;
 // Un dispositivo sin señales se vuelve a avisar, como recordatorio, al cabo de un mes; un latido borra el aviso antes.
 const INACTIVE_REMINDER_MS = 30 * DAY;
+/** Pasado este tiempo sin señal el móvil se da por abandonado: no se avisa más (no hay ruta para borrar un dispositivo). */
+const INACTIVE_GIVE_UP_MS = 60 * DAY;
 // La clave del informe lleva el día; los 25 h impiden que se reenvíe el mismo día (no que se espacien dos días seguidos).
 const REPORT_GAP_MS = 25 * HOUR;
 const STATE_KEEP_MS = 31 * DAY;
@@ -149,9 +151,9 @@ export async function checkHeartbeats(deps: Pick<Deps, "db" | "config" | "now">)
   const stale = await deps.db.query<PartnerRow & { device_id: string; device_name: string; last_seen: Date }>(
     `SELECT d.id AS device_id, d.name AS device_name, d.last_seen, p.id, p.user_id, p.email, p.prefs, u.email AS user_email
        FROM devices d JOIN partners p ON p.user_id = d.user_id AND p.status = 'aceptado' JOIN users u ON u.id = d.user_id
-      WHERE d.last_seen <= $1
+      WHERE d.last_seen <= $1 AND d.last_seen > $3
         AND NOT EXISTS (SELECT 1 FROM notice_state s WHERE s.key = 'inactive:' || d.id || ':' || p.id AND s.last_at > $2)`,
-    [new Date(now.getTime() - MIN_INACTIVE_HOURS * HOUR), new Date(now.getTime() - INACTIVE_REMINDER_MS)],
+    [new Date(now.getTime() - MIN_INACTIVE_HOURS * HOUR), new Date(now.getTime() - INACTIVE_REMINDER_MS), new Date(now.getTime() - INACTIVE_GIVE_UP_MS)],
   );
   let sent = 0;
   for (const r of stale) {

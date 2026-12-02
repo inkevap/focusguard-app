@@ -210,6 +210,15 @@ describe("latido", () => {
     expect(await checkHeartbeats(s.deps)).toBe(1);
   });
 
+  it("deja de avisar de un móvil abandonado pasados 60 días", async () => {
+    await withPartner(s);
+    await newMails();
+    advance(s, 59 * 24 * 3_600_000);
+    expect(await checkHeartbeats(s.deps)).toBe(1);
+    advance(s, 2 * 24 * 3_600_000);
+    expect(await checkHeartbeats(s.deps)).toBe(0);
+  });
+
   it("el compañero elige el plazo y el aviso no se repite hasta que haya un latido", async () => {
     const { ana, device } = await withPartner(s);
     await newMails();

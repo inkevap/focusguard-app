@@ -88,6 +88,12 @@ class BlockDeciderTest {
     }
 
     @Test
+    fun elSelectorDeInicioNoSeBloqueaEnModoPermitirSoloEsto() {
+        val p = Profile(1, "p", mode = BlockMode.ALLOW_ONLY, apps = setOf("com.notes"))
+        assertEquals(BlockDecision.Allow, decide(ForegroundState("android"), p))
+    }
+
+    @Test
     fun permitirSoloEstoBloqueaTodoLoDemas() {
         val p = Profile(1, "p", mode = BlockMode.ALLOW_ONLY, apps = setOf("com.notes"))
         assertEquals(BlockDecision.Allow, decide(ForegroundState("com.notes"), p))

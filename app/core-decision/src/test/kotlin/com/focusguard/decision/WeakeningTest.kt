@@ -99,6 +99,13 @@ class WeakeningTest {
     }
 
     @Test
+    fun laPrimeraCondicionDebilitaUnPerfilSiempreActivoAunqueSeaConAlguna() {
+        val any = base.copy(wifiNames = setOf("nada"), geofence = GeoFence(40.0, -3.0), conditionMode = ConditionMode.ANY)
+        assertEquals(listOf(Weakening.ACTION_CONDITION), Weakening.of(base, any))
+        assertEquals(listOf(Weakening.ACTION_CONDITION), Weakening.of(base, any.copy(geofence = null)))
+    }
+
+    @Test
     fun conAlgunaQuitarUnaCondicionDebilitaYAnadirlaNo() {
         val any = base.copy(requireCharging = true, geofence = GeoFence(40.0, -3.0), conditionMode = ConditionMode.ANY)
         assertEquals(listOf(Weakening.ACTION_CONDITION), Weakening.of(any, any.copy(requireCharging = false)))

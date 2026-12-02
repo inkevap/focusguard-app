@@ -173,7 +173,8 @@ class BlockDecider(
         ProfileTargets.listed(profile, state, categories)?.let { BlockDecision.Block(it.reason, profile.id, it.target) } ?: BlockDecision.Allow
 
     private fun decideAllowList(profile: Profile, state: ForegroundState): BlockDecision {
-        if (state.packageName in profile.apps) return BlockDecision.Allow
+        // Sin lanzador por defecto, Inicio abre este selector: bloquearlo deja la pantalla de bloqueo sin salida.
+        if (state.packageName in profile.apps || state.packageName == NeverBlock.CHOOSER) return BlockDecision.Allow
 
         // Un navegador no permitido como app puede dejar pasar webs concretas: se decide por la URL.
         if (state.isBrowser && profile.webs.isNotEmpty()) {

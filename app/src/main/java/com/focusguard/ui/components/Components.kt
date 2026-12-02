@@ -487,9 +487,13 @@ fun SecureWindowEffect() {
     DisposableEffect(Unit) {
         val window = (context as? Activity)?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        secureScreens++
+        // Al pasar de una pantalla protegida a otra, la que sale no puede quitar la marca a la que entra.
+        onDispose { if (--secureScreens == 0) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
 }
+
+private var secureScreens = 0
 
 /** Campo para escribir a mano una frase: ignora los cambios que añaden mucho texto de golpe (pegar). */
 @Composable

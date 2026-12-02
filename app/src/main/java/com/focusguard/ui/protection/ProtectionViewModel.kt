@@ -67,6 +67,7 @@ class ProtectionViewModel(
 
     /** Encender o alargar el plazo es libre; apagarlo o acortarlo pasa por el modo estricto y las aprobaciones. */
     fun setNewApps(policy: NewAppsPolicy) {
+        if (pendingBlocks(ApprovalExecutor.KEY_NEW_APPS)) return
         if (Weakening.newAppsWeakened(settings.newApps.value, policy) &&
             blocked(ApprovalExecutor.KEY_NEW_APPS, Weakening.ACTION_NEW_APPS, policy.encode())
         ) return
@@ -75,6 +76,7 @@ class ProtectionViewModel(
 
     /** Encender o ampliar es libre; apagar, quitar apps o pasar de todas a algunas pasa por el modo estricto y las aprobaciones. */
     fun setEmbeddedBrowsers(policy: EmbeddedBrowserPolicy) {
+        if (pendingBlocks(ApprovalExecutor.KEY_EMBEDDED)) return
         if (Weakening.embeddedBrowsersWeakened(settings.embeddedBrowsers.value, policy) &&
             blocked(ApprovalExecutor.KEY_EMBEDDED, Weakening.ACTION_EMBEDDED_BROWSERS, policy.encode())
         ) return
@@ -114,6 +116,7 @@ class ProtectionViewModel(
 
     /** Encender o quitar excepciones es libre; apagar o añadirlas pasa por el modo estricto y las aprobaciones. */
     fun setUnsupportedBrowsers(policy: UnsupportedBrowserPolicy) {
+        if (pendingBlocks(ApprovalExecutor.KEY_UNSUPPORTED_BROWSERS)) return
         if (Weakening.unsupportedBrowsersWeakened(settings.unsupportedBrowsers.value, policy) &&
             blocked(ApprovalExecutor.KEY_UNSUPPORTED_BROWSERS, Weakening.ACTION_UNSUPPORTED_BROWSERS, policy.encode())
         ) return
@@ -164,6 +167,13 @@ class ProtectionViewModel(
             if (rejection == null) settings.setRedirectAddress(address)
             _message.value = rejection ?: "Guardado."
         }
+    }
+
+    /** Una solicitud pendiente de esta política se aplicaría entera encima de lo que se guarde ahora: primero hay que resolverla. */
+    private fun pendingBlocks(actionKey: String): Boolean {
+        if (!guard.hasPending(actionKey)) return false
+        _message.value = "Hay una solicitud de cambio pendiente de esto. Complétala o cancélala en Aprobaciones antes de cambiarlo."
+        return true
     }
 
     /** true si el cambio no se hace ahora; deja el motivo en [message]. */

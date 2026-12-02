@@ -17,7 +17,7 @@ export function partnerRoutes(app: FastifyInstance, deps: Deps) {
     if (body.email === me.email) throw new HttpError(400, "Tu compañero tiene que ser otra persona");
     const now = deps.now();
     const outcome = await db.tx(async (tx) => {
-      const live = await lockLivePartners(tx, req.userId);
+      const live = await lockLivePartners(tx, req.userId, now);
       const accepted = live.some((p) => p.status === "aceptado");
       // Mientras nadie haya aceptado, una sola invitación a la vez: si no, la segunda persona entraría sin que nadie lo aprobara.
       if (!accepted && live.length && !live.some((p) => p.email === body.email)) {
