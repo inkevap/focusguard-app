@@ -77,6 +77,8 @@ class PrefsPartnerStore(context: Context) : PartnerStore {
 class PartnerRepository(private val api: ServerApi, private val store: PartnerStore, private val onNoActivePartner: () -> Unit = {},
     /** El compañero acaba de aceptar: a partir de ahí se le cuenta lo que pasa. */
     private val onActivated: () -> Unit = {},
+    /** Sin sesión iniciada lo guardado es de una cuenta que ya no está: no hay a quién pedirle nada. Volver a entrar lo restablece. */
+    private val hasSession: () -> Boolean = { true },
 ) {
     private val _state = MutableStateFlow(store.read())
 
@@ -88,7 +90,7 @@ class PartnerRepository(private val api: ServerApi, private val store: PartnerSt
     /** Todos mis compañeros, aceptados o con la invitación pendiente. */
     val partners: StateFlow<List<PartnerInfo>> = _partners.asStateFlow()
 
-    val isActive: Boolean get() = _state.value is PartnerState.Active
+    val isActive: Boolean get() = _state.value is PartnerState.Active && hasSession()
 
     private fun set(value: PartnerState) {
         if (value == _state.value) return

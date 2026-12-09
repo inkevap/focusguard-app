@@ -42,8 +42,10 @@ object ImageSensitivity {
     private val FLAGS: Map<Pair<ImageModels, ImageTier>, DoubleArray> = mapOf(
         (ImageModels.GANTMAN to ImageTier.EXPLICIT) to doubleArrayOf(0.92, 0.84, 0.72, 0.52, 0.38),
         (ImageModels.GANTMAN to ImageTier.SUGGESTIVE) to doubleArrayOf(0.60, 0.40, 0.25, 0.09, 0.03),
-        (ImageModels.GANTMAN_NUDENET to ImageTier.EXPLICIT) to doubleArrayOf(0.45, 0.30, 0.21, 0.20, 0.18),
-        (ImageModels.GANTMAN_NUDENET to ImageTier.SUGGESTIVE) to doubleArrayOf(0.60, 0.45, 0.35, 0.28, 0.24),
+        // Tercera tanda (2026-12-08): manos en vídeo y planos de tonos piel/rosas saltaban, sobre todo en lo sugerente y con el modo dinámico subiendo hasta el paso 5.
+        // Pasos 3 a 5 más altos (el 1 y el 2 igual, el 2 es el de serie); la sensibilidad máxima sigue marcando más que la baja.
+        (ImageModels.GANTMAN_NUDENET to ImageTier.EXPLICIT) to doubleArrayOf(0.45, 0.30, 0.26, 0.24, 0.22),
+        (ImageModels.GANTMAN_NUDENET to ImageTier.SUGGESTIVE) to doubleArrayOf(0.60, 0.52, 0.46, 0.40, 0.34),
     )
 
     fun clamp(level: Int): Int = level.coerceIn(MIN, MAX)

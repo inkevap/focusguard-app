@@ -118,7 +118,8 @@ class ChangeGuard(
     }
 
     /** Pide a su compañero activo un cambio que se aplicará cuando él lo apruebe: la solicitud queda creada y se devuelve el aviso para el usuario. */
-    fun askPartner(actionKey: String, actionId: Int): GuardResult.Blocked? = check(actionKey, actionId, viaPartner = true) as? GuardResult.Blocked
+    fun askPartner(actionKey: String, actionId: Int): GuardResult.Blocked? =
+        if (!partner.isActive) null else check(actionKey, actionId, viaPartner = true) as? GuardResult.Blocked
 
     /** Para los cambios que se aplican ahora mismo si nada lo impide: el motivo por el que no se puede (o se pidió aprobación), o null si ya se puede. */
     fun blockedMessage(actionKey: String, actionId: Int, payload: String? = null): String? =

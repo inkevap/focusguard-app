@@ -194,6 +194,7 @@ val appModule = module {
                 get<SettingsRepository>().setShareUrgeReport(false)
             },
             { get<SettingsRepository>().setPartnerNotices(true) },
+            { get<AccountStore>().hasSession },
         )
     }
     single {

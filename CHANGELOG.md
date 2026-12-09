@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.9.2 (2026-12-08)
+
+- Imágenes: umbrales más holgados en los pasos 3 a 5 de sensibilidad con los dos modelos, para que manos, vídeos y tonos piel o rosas no salten tanto (sobre todo en lo sugerente, con el modo dinámico subiendo la sensibilidad).
+- Aprobaciones: sin sesión iniciada ya no se cuenta como activo el compañero guardado de una cuenta anterior, así que los cambios no piden aprobación a quien ya no está.
+
 ## 0.9.0 (2026-11-30)
 
 - Nuevas opciones de bloqueo: pausar la música o el vídeo de la app bloqueada (usa el acceso a notificaciones), añadir solas a un perfil las apps que instales, bloquear los navegadores que no se pueden leer, elegir a qué dirección va el navegador al bloquear una web y forzar la búsqueda segura sin VPN (Android 11 o superior).
